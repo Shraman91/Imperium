@@ -129,6 +129,11 @@ impl SimEngine {
             .is_some_and(|r| r.config.admin_up)
     }
 
+    /// Draw a deterministic `u64` from the session's portable `ChaCha8Rng`.
+    pub fn next_u64(&mut self) -> u64 {
+        self.rng.next_u64()
+    }
+
     /// Allocate a monotonic [`PacketId`] and record `PacketState::Created` without enqueueing yet.
     pub fn create_packet(
         &mut self,

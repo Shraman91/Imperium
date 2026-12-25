@@ -1,11 +1,12 @@
 //! Error types for `imperium-net`.
 
+use crate::cli::CliError;
 use imperium_core::{CoreError, DeviceId, InterfaceId};
 use imperium_engine::EngineError;
 use std::net::Ipv4Addr;
 use thiserror::Error;
 
-/// Errors returned by virtual protocol encoding/decoding and L2 runtime operations.
+/// Errors returned by virtual protocol encoding/decoding, CLI parsing, and simulation runtimes.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum NetError {
     /// Propagated core topology or validation error.
@@ -16,6 +17,10 @@ pub enum NetError {
     #[error(transparent)]
     Engine(#[from] EngineError),
 
+    /// Propagated virtual CLI parse or execution error.
+    #[error(transparent)]
+    Cli(#[from] CliError),
+
     /// Ethernet frame shorter than 14-byte header.
     #[error("truncated Ethernet frame: {actual} bytes (minimum {min})")]
     TruncatedFrame {
@@ -25,8 +30,8 @@ pub enum NetError {
         min: usize,
     },
 
-    /// Ethernet payload exceeded standard 1500-byte MTU.
-    #[error("Ethernet payload too large: {actual} bytes (max {max})")]
+    /// Ethernet or IPv4 payload exceeded MTU bounds.
+    #[error("payload too large: {actual} bytes (max {max})")]
     PayloadTooLarge {
         /// Observed payload length.
         actual: usize,
@@ -37,6 +42,18 @@ pub enum NetError {
     /// ARP packet failed wire-format or header validation.
     #[error("invalid ARP packet: {0}")]
     InvalidArpPacket(String),
+
+    /// IPv4 packet failed wire-format or header validation.
+    #[error("invalid IPv4 packet: {0}")]
+    InvalidIpv4Packet(String),
+
+    /// ICMP packet failed wire-format or header validation.
+    #[error("invalid ICMP packet: {0}")]
+    InvalidIcmpPacket(String),
+
+    /// Device has no IPv4 interface available to originate L3 traffic.
+    #[error("device {0} has no configured IPv4 interface")]
+    NoLocalIpv4Address(DeviceId),
 
     /// Referenced interface has no IPv4 address configured for ARP/IP sends.
     #[error("interface {interface} on device {device} has no IPv4 address configured")]

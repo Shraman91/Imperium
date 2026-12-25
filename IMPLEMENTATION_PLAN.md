@@ -1,6 +1,6 @@
 # IMPERIUM — Phased Implementation Plan
 
-> **Status:** Phase 2 Complete (Awaiting Explicit User Approval for Phase 3)  
+> **Status:** Phase 3 Complete (Awaiting Explicit User Approval for Phase 4)  
 > **Rule:** Every phase requires explicit user approval before starting.  
 > **Last Updated:** 2026-12-25
 
@@ -117,8 +117,10 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
 - **Risks**: Broadcast storms if L2 loops exist; mitigated by explicit bounded event/hop limits in MVP and documenting lack of STP as an explicit educational simplification.
 - **Complexity**: Medium–High.
 
-### Phase 3 — Layer 3: IPv4, CIDR, Static Routing, ICMP, Dijkstra & Bellman-Ford
+### Phase 3 — Layer 3: IPv4, CIDR, Static Routing, ICMP, Dijkstra & Bellman-Ford *(Completed — Verified 2026-12-25)*
 - **Objective**: Add IPv4 forwarding, subnet validation, Longest-Prefix Match, ICMP diagnostics, observable routing algorithms, and the core sandboxed virtual CLI parser.
+- **Verification Summary**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` (0 warnings), `cargo test --workspace --offline` (41/41 passed: `imperium-core` 9, `imperium-engine` 11, `imperium-net` `l2_tests` 9 + `l3_tests` 9, `imperium-cli` 3), `cargo tree --workspace --edges normal` (zero async/network/Firebase deps).
+- **Known Phase 3 Notes**: IPv4/ICMP checksums omitted (encoded `0`); no IPv4 options, DSCP/ECN, or fragmentation; `traceroute` uses incrementing-TTL ICMP Echo probes rather than high-port UDP probes; ICMP error messages embed a compact 14-byte summary rather than full header + 8 bytes; CLI supports IPv4 targets only (no DNS yet, Phase 4); `bellman_ford_converge` runs synchronous rounds for inspection/convergence analysis and does not yet schedule live periodic distance-vector control packets over wires; `L4` UDP/TCP start in Phase 4. Benchmarks remain unrun until Phase 11.
 - **Exact Deliverables**:
   - IPv4 packet model, CIDR/subnet matching, default gateway logic, router forwarding table with deterministic LPM tie-breaking (`prefix_len`, `metric`, `out_iface`).
   - TTL decrement, `ICMP Time Exceeded` (`DropReason::TtlExpired`), `ICMP Destination Unreachable` (`DropReason::NoRoute`), `Echo Request` / `Echo Reply` with error-loop guard (`!pkt.is_icmp_error()`).
