@@ -1,7 +1,7 @@
 # IMPERIUM — Phased Implementation Plan
 
-> **Status:** Phase 0 Complete (Plan Only — Awaiting Explicit User Approval for Phase 1)  
-> **Rule:** Every phase requires explicit user approval before starting. Zero implementation code exists yet.  
+> **Status:** Phase 1 Complete (Awaiting Explicit User Approval for Phase 2)  
+> **Rule:** Every phase requires explicit user approval before starting.  
 > **Last Updated:** 2026-12-25
 
 ---
@@ -29,7 +29,7 @@ All five workspace skills live under `.agents/skills/` and passed baseline-vs-sk
 
 Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock`, `pnpm-lock.yaml`) are committed when created in Phases 1 and 6.
 
-- **Rust**: `tokio 1.55`, `axum 0.8`, `tower-http 0.7`, `petgraph 0.8`, `serde 1.0`, `serde_json 1.0`, `thiserror 2.0`, `tracing 0.1`, `tracing-subscriber 0.3`, `prometheus 0.14`, `rand 0.10`, `rand_chacha 0.10`, `ipnet 0.11`, `uuid 1.26`, `proptest 1.12`, `criterion 0.8`. *(API notes: verify `rand 0.10` method names like `random_range`/`random_bool` when adding crates.)*
+- **Rust (locked in `Cargo.lock` for Phase 1 crates)**: `petgraph 0.8.3`, `serde 1.0.230`, `serde_json 1.0.157`, `thiserror 2.0.24`, `rand 0.10.5`, `rand_chacha 0.10.1`, `sha2 0.10.9`, `proptest 1.12.0` (dev). *(Note: dropped `ipnet` because `ipnet 0.11` lacks a `serde` feature; implemented `Ipv4Cidr` directly over `std::net::Ipv4Addr` with zero extra dependency.)* Planned for Phase 5/11: `tokio 1.55`, `axum 0.8`, `tower-http 0.7`, `tracing 0.1`, `tracing-subscriber 0.3`, `prometheus 0.14`, `criterion 0.8`.
 - **Frontend (Phase 6+)**: `next 16.5`, `react 19.3`, `typescript 5.x (strict)`, `tailwindcss 4.3`, `@xyflow/react 13.1`, `pixi.js 8.24`, `zustand 5.1`, `@tanstack/react-query 5.108`, `motion 15` (`motion/react`), `gsap 3.15`, `firebase 13.5` (optional client-side Firestore/Auth), `vitest 5.1`, `@playwright/test 1.66`. *(Verify React 19 / Next 16 peer compatibility with `@xyflow/react` and `shadcn/ui` at Phase 6 install time.)*
 
 ## Unnecessary Dependencies & Scope Cuts Flagged Upfront
@@ -64,7 +64,7 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
 
 ## Phase-by-Phase Plan
 
-### Phase 0 — Architecture, ADRs, Skills & Plan *(Current — Pending Sign-Off)*
+### Phase 0 — Architecture, ADRs, Skills & Plan *(Completed)*
 - **Objective**: Audit environment, create verified project skills, define architecture/ADRs, and lock phased execution plan without writing implementation code.
 - **Deliverables**:
   - 5 verified skills under `.agents/skills/`
@@ -75,8 +75,10 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
 - **Acceptance Criteria**: User reviews and approves architecture, crate layout, protocol scope, ADRs, and Phase 1 start.
 - **Complexity**: Low–Medium (Design).
 
-### Phase 1 — Core Types, Topology Graph & Deterministic DES Engine
+### Phase 1 — Core Types, Topology Graph & Deterministic DES Engine *(Completed — Verified 2026-12-25)*
 - **Objective**: Build `imperium-core` and `imperium-engine` as pure, headless, synchronous Rust crates with zero Tokio/Axum/Firebase dependencies.
+- **Verification Summary**: `cargo fmt --all`, `cargo clippy --workspace --all-targets --offline -- -D warnings` (0 warnings), `cargo test --workspace --offline` (23/23 passed: `imperium-core` 9, `imperium-engine` 11, `imperium-cli` 3), `cargo tree --workspace --edges normal` (zero async/network/Firebase deps).
+- **Known Phase 1 Notes**: `rand 0.10.5` transitively includes `getrandom 0.4.4` (unused by `SimRng`); `UpdateLinkConfig` tightening queue caps leaves already-queued packets intact and applies caps to new injections; `ReplayCommand::InjectPacket` expects its target link to already exist at that timestamp. No throughput benchmarks have been run yet (scheduled for Phase 11).
 - **Exact Deliverables**:
   - Workspace `Cargo.toml`, `Cargo.lock`, `.gitignore`, `#![forbid(unsafe_code)]`, clippy lint config.
   - `imperium-core`: IDs (`DeviceId`, `InterfaceId`, `LinkId`, `PacketId`, `EventId`), `SimTime(u64)`, `MacAddr`, `Ipv4Cidr` validation, `ResourceLimits`, `DropReason`, `Topology` (`petgraph::stable_graph::StableGraph` + `BTreeMap` indices), device/link config specs, validation errors (`thiserror`), JSON schema serialization.

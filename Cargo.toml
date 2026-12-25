@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/imperium-core",
+    "crates/imperium-engine",
+    "crates/imperium-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+repository = "https://github.com/Shraman91/Imperium"
+
+[workspace.dependencies]
+imperium-core = { path = "crates/imperium-core" }
+imperium-engine = { path = "crates/imperium-engine" }
+petgraph = { version = "0.8", features = ["serde-1"] }
+proptest = "1.12"
+rand = "0.10"
+rand_chacha = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"

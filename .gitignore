@@ -1,0 +1,27 @@
+# Rust
+/target/
+
+# Node / Next.js (Phase 6+)
+node_modules/
+.next/
+out/
+dist/
+coverage/
+playwright-report/
+test-results/
+
+# Local runtime data & secrets
+/data/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+serviceAccountKey*.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/

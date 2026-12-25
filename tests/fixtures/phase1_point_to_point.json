@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "initial_seed": 42,
+  "initial_topology": {
+    "schema_version": 1,
+    "limits": {
+      "max_devices": 1024,
+      "max_links": 4096,
+      "max_interfaces_per_device": 64,
+      "max_event_queue_depth": 100000,
+      "max_event_log_len": 50000,
+      "max_tx_queue_packets": 10000,
+      "max_tx_queue_bytes": 67108864,
+      "max_packet_bytes": 65535
+    },
+    "devices": [
+      {
+        "id": 1,
+        "name": "client-a",
+        "kind": "Client",
+        "processing_delay_ns": 0,
+        "buffer_capacity_packets": 64,
+        "buffer_capacity_bytes": 65536,
+        "admin_up": true,
+        "interfaces": {
+          "1": {
+            "id": 1,
+            "name": "eth0",
+            "mac": "02:00:00:00:01:01",
+            "ipv4": "10.0.1.10/24",
+            "default_gateway": null,
+            "admin_up": true
+          }
+        }
+      },
+      {
+        "id": 2,
+        "name": "server-b",
+        "kind": "Server",
+        "processing_delay_ns": 0,
+        "buffer_capacity_packets": 64,
+        "buffer_capacity_bytes": 65536,
+        "admin_up": true,
+        "interfaces": {
+          "1": {
+            "id": 1,
+            "name": "eth0",
+            "mac": "02:00:00:00:02:01",
+            "ipv4": "10.0.1.20/24",
+            "default_gateway": null,
+            "admin_up": true
+          }
+        }
+      }
+    ],
+    "links": [
+      {
+        "id": 1,
+        "a": { "device_id": 1, "interface_id": 1 },
+        "b": { "device_id": 2, "interface_id": 1 },
+        "bandwidth_bps": 8000000,
+        "propagation_delay_ns": 5000000,
+        "max_jitter_ns": 0,
+        "loss_ppm": 0,
+        "queue_capacity_packets": 32,
+        "queue_capacity_bytes": 65536,
+        "admin_up": true
+      }
+    ]
+  },
+  "commands": [
+    {
+      "at": 0,
+      "command": {
+        "InjectPacket": {
+          "src_device": 1,
+          "dst_device": 2,
+          "link_id": 1,
+          "size_bytes": 1000,
+          "ttl": 64,
+          "payload": [105, 109, 112, 101, 114, 105, 117, 109]
+        }
+      }
+    }
+  ]
+}

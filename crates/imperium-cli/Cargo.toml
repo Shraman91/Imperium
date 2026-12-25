@@ -1,0 +1,17 @@
+[package]
+name = "imperium-cli"
+description = "Headless fixture runner and deterministic replay verifier for IMPERIUM."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+imperium-core.workspace = true
+imperium-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
