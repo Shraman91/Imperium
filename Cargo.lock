@@ -253,6 +253,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "imperium-net"
+version = "0.1.0"
+dependencies = [
+ "imperium-core",
+ "imperium-engine",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

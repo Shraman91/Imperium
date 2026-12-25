@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/imperium-core",
     "crates/imperium-engine",
+    "crates/imperium-net",
     "crates/imperium-cli",
 ]
 
@@ -10,11 +11,13 @@ members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
+license = "Apache-2.0"
 repository = "https://github.com/Shraman91/Imperium"
 
 [workspace.dependencies]
 imperium-core = { path = "crates/imperium-core" }
 imperium-engine = { path = "crates/imperium-engine" }
+imperium-net = { path = "crates/imperium-net" }
 petgraph = { version = "0.8", features = ["serde-1"] }
 proptest = "1.12"
 rand = "0.10"

@@ -197,3 +197,41 @@ pub struct SimEventRecord {
     /// Structured payload.
     pub kind: SimEventKind,
 }
+
+/// Protocol-agnostic event returned by [`crate::SimEngine::step_event`] so higher
+/// layers (e.g., `imperium-net`) can process arrivals, timers, and mutations without
+/// coupling the core engine to protocol types.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum DispatchedEvent {
+    /// Event was handled completely inside the engine (e.g., `PacketTx`, dropped arrival).
+    Internal,
+    /// Packet arrived at `to_device` over `link_id` and awaits device/protocol handling.
+    PacketArrived {
+        /// Link over which the packet arrived.
+        link_id: LinkId,
+        /// Link traversal direction.
+        direction: LinkDirection,
+        /// Receiving device.
+        to_device: DeviceId,
+        /// Original packet creation virtual timestamp.
+        created_at: SimTime,
+        /// Arrived packet envelope.
+        packet: SimPacket,
+    },
+    /// A scheduled control timer fired for a device.
+    ControlTimerFired {
+        /// Target device.
+        device_id: DeviceId,
+        /// Timer tag.
+        tag: String,
+    },
+    /// A scheduled topology mutation was applied cleanly.
+    MutationApplied(TopologyMutation),
+    /// A scheduled topology mutation was rejected without halting simulation.
+    MutationRejected {
+        /// Attempted mutation.
+        mutation: TopologyMutation,
+        /// Rejection reason.
+        reason: String,
+    },
+}

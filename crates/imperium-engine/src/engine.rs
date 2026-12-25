@@ -1,9 +1,10 @@
 //! Core headless discrete-event simulation engine.
 
 use crate::{
-    EngineError, EngineStats, EventKind, EventPriority, LinkDirection, LinkRuntime, QueuedFrame,
-    SNAPSHOT_SCHEMA_VERSION, Scheduler, SimClock, SimEventKind, SimEventRecord, SimRng,
-    SimSnapshot, TopologyMutation, compute_serialization_ns, sample_jitter_ns, should_drop_packet,
+    DispatchedEvent, EngineError, EngineStats, EventKind, EventPriority, LinkDirection,
+    LinkRuntime, QueuedFrame, SNAPSHOT_SCHEMA_VERSION, Scheduler, SimClock, SimEventKind,
+    SimEventRecord, SimRng, SimSnapshot, TopologyMutation, compute_serialization_ns,
+    sample_jitter_ns, should_drop_packet,
 };
 use imperium_core::{
     DeviceId, DropReason, EventId, LinkId, PacketId, PacketState, SimPacket, SimTime, Topology,
@@ -116,6 +117,141 @@ impl SimEngine {
         }
     }
 
+    /// True if `device_id` exists and is currently administratively up.
+    pub fn device_is_up(&self, device_id: DeviceId) -> bool {
+        self.device_up.get(&device_id).copied().unwrap_or(false)
+    }
+
+    /// True if `link_id` exists and is currently administratively up.
+    pub fn link_is_up(&self, link_id: LinkId) -> bool {
+        self.link_runtimes
+            .get(&link_id)
+            .is_some_and(|r| r.config.admin_up)
+    }
+
+    /// Allocate a monotonic [`PacketId`] and record `PacketState::Created` without enqueueing yet.
+    pub fn create_packet(
+        &mut self,
+        src_device: DeviceId,
+        link_id: Option<LinkId>,
+    ) -> Result<PacketId, EngineError> {
+        let packet_id = PacketId(self.next_packet_id);
+        self.next_packet_id = self
+            .next_packet_id
+            .checked_add(1)
+            .ok_or(EngineError::IdExhausted("packet_id"))?;
+        self.stats.packets_created += 1;
+        self.record_lifecycle(
+            packet_id,
+            link_id,
+            Some(src_device),
+            PacketState::Created,
+            None,
+            None,
+        )?;
+        Ok(packet_id)
+    }
+
+    /// Enqueue an already-created packet onto `link_id` originating from `src_device`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_created_packet(
+        &mut self,
+        packet_id: PacketId,
+        src_device: DeviceId,
+        dst_device: Option<DeviceId>,
+        link_id: LinkId,
+        size_bytes: u64,
+        ttl: u8,
+        created_at: SimTime,
+        payload: Vec<u8>,
+    ) -> Result<(), EngineError> {
+        let max_packet_bytes = self.topology.limits().max_packet_bytes;
+        if size_bytes == 0 || size_bytes > max_packet_bytes {
+            return Err(EngineError::InvalidPacketSize {
+                size_bytes,
+                max_packet_bytes,
+            });
+        }
+        let packet = SimPacket {
+            id: packet_id,
+            src_device,
+            dst_device,
+            size_bytes,
+            ttl,
+            state: PacketState::Created,
+            payload,
+        };
+        self.enqueue_packet_internal(src_device, link_id, packet, created_at)
+    }
+
+    /// Forward an arriving packet onto an egress link, preserving its `PacketId` and `created_at`.
+    pub fn forward_packet_on_link(
+        &mut self,
+        src_device: DeviceId,
+        link_id: LinkId,
+        mut packet: SimPacket,
+        created_at: SimTime,
+    ) -> Result<(), EngineError> {
+        let max_packet_bytes = self.topology.limits().max_packet_bytes;
+        if packet.size_bytes == 0 || packet.size_bytes > max_packet_bytes {
+            return Err(EngineError::InvalidPacketSize {
+                size_bytes: packet.size_bytes,
+                max_packet_bytes,
+            });
+        }
+        packet.state = PacketState::Forwarded;
+        self.stats.packets_forwarded += 1;
+        self.record_lifecycle(
+            packet.id,
+            Some(link_id),
+            Some(src_device),
+            PacketState::Forwarded,
+            None,
+            None,
+        )?;
+        self.enqueue_packet_internal(src_device, link_id, packet, created_at)
+    }
+
+    /// Record final delivery of a packet at its destination device.
+    pub fn record_packet_delivered(
+        &mut self,
+        packet_id: PacketId,
+        link_id: LinkId,
+        device_id: DeviceId,
+        created_at: SimTime,
+        size_bytes: u64,
+    ) -> Result<(), EngineError> {
+        let latency = self.clock.now().saturating_sub(created_at).as_nanos() as u128;
+        self.stats.packets_delivered += 1;
+        self.stats.bytes_delivered += size_bytes;
+        self.stats.total_latency_ns += latency;
+        self.record_lifecycle(
+            packet_id,
+            Some(link_id),
+            Some(device_id),
+            PacketState::Delivered,
+            None,
+            None,
+        )
+    }
+
+    /// Record an explicit drop or TTL expiration for a packet.
+    pub fn record_packet_dropped(
+        &mut self,
+        packet_id: PacketId,
+        link_id: Option<LinkId>,
+        device_id: Option<DeviceId>,
+        reason: DropReason,
+    ) -> Result<(), EngineError> {
+        let state = if reason == DropReason::TtlExpired {
+            PacketState::Expired
+        } else {
+            PacketState::Dropped
+        };
+        self.stats.record_drop(reason);
+        self.record_lifecycle(packet_id, link_id, device_id, state, None, Some(reason))
+    }
+
     /// Inject a packet at `clock.now()` onto `link_id` originating from `src_device`.
     pub fn inject_packet(
         &mut self,
@@ -133,6 +269,34 @@ impl SimEngine {
                 max_packet_bytes,
             });
         }
+        let runtime = self
+            .link_runtimes
+            .get(&link_id)
+            .ok_or(imperium_core::CoreError::UnknownLink(link_id))?;
+        let _ = runtime.direction_from(src_device)?;
+
+        let packet_id = self.create_packet(src_device, Some(link_id))?;
+        let now = self.clock.now();
+        let packet = SimPacket {
+            id: packet_id,
+            src_device,
+            dst_device,
+            size_bytes,
+            ttl,
+            state: PacketState::Created,
+            payload,
+        };
+        self.enqueue_packet_internal(src_device, link_id, packet, now)?;
+        Ok(packet_id)
+    }
+
+    fn enqueue_packet_internal(
+        &mut self,
+        src_device: DeviceId,
+        link_id: LinkId,
+        mut packet: SimPacket,
+        created_at: SimTime,
+    ) -> Result<(), EngineError> {
         let (dir, link_up, max_pkts, max_bytes) = {
             let runtime = self
                 .link_runtimes
@@ -146,60 +310,27 @@ impl SimEngine {
                 runtime.config.queue_capacity_bytes,
             )
         };
-        let src_up = self.device_up.get(&src_device).copied().unwrap_or(false);
-
-        let packet_id = PacketId(self.next_packet_id);
-        self.next_packet_id = self
-            .next_packet_id
-            .checked_add(1)
-            .ok_or(EngineError::IdExhausted("packet_id"))?;
+        let src_up = self.device_is_up(src_device);
         let now = self.clock.now();
+        let packet_id = packet.id;
+        let size_bytes = packet.size_bytes;
 
-        let mut packet = SimPacket {
-            id: packet_id,
-            src_device,
-            dst_device,
-            size_bytes,
-            ttl,
-            state: PacketState::Created,
-            payload,
-        };
-
-        self.stats.packets_created += 1;
-        self.record_lifecycle(
-            packet_id,
-            Some(link_id),
-            Some(src_device),
-            PacketState::Created,
-            None,
-            None,
-        )?;
-
-        if ttl == 0 {
-            packet.state = PacketState::Expired;
-            self.stats.record_drop(DropReason::TtlExpired);
-            self.record_lifecycle(
+        if packet.ttl == 0 {
+            return self.record_packet_dropped(
                 packet_id,
                 Some(link_id),
                 Some(src_device),
-                PacketState::Expired,
-                None,
-                Some(DropReason::TtlExpired),
-            )?;
-            return Ok(packet_id);
+                DropReason::TtlExpired,
+            );
         }
 
         if !link_up || !src_up {
-            self.stats.record_drop(DropReason::LinkDown);
-            self.record_lifecycle(
+            return self.record_packet_dropped(
                 packet_id,
                 Some(link_id),
                 Some(src_device),
-                PacketState::Dropped,
-                None,
-                Some(DropReason::LinkDown),
-            )?;
-            return Ok(packet_id);
+                DropReason::LinkDown,
+            );
         }
 
         let need_kick = {
@@ -218,14 +349,11 @@ impl SimEngine {
                     None,
                     Some(DropReason::QueueFull),
                 )?;
-                return Ok(packet_id);
+                return Ok(());
             }
             packet.state = PacketState::Queued;
             queue.queued_bytes += size_bytes;
-            queue.frames.push_back(QueuedFrame {
-                created_at: now,
-                packet,
-            });
+            queue.frames.push_back(QueuedFrame { created_at, packet });
             if queue.frames.len() > self.stats.max_tx_queue_depth_seen {
                 self.stats.max_tx_queue_depth_seen = queue.frames.len();
             }
@@ -264,18 +392,15 @@ impl SimEngine {
                 }
                 queue.tx_active = false;
             }
-            self.stats.record_drop(DropReason::QueueLimit);
-            self.record_lifecycle(
+            self.record_packet_dropped(
                 packet_id,
                 Some(link_id),
                 Some(src_device),
-                PacketState::Dropped,
-                None,
-                Some(DropReason::QueueLimit),
+                DropReason::QueueLimit,
             )?;
         }
 
-        Ok(packet_id)
+        Ok(())
     }
 
     /// Schedule a deterministic topology or fault mutation at virtual time `at`.
@@ -317,36 +442,70 @@ impl SimEngine {
         )
     }
 
-    /// Execute the single next scheduled discrete event.
+    /// Execute the single next scheduled discrete event and return any higher-layer dispatch.
     ///
-    /// Returns `Ok(false)` when the priority queue is empty.
-    pub fn step(&mut self) -> Result<bool, EngineError> {
+    /// Returns `Ok(None)` when the priority queue is empty.
+    pub fn step_event(&mut self) -> Result<Option<DispatchedEvent>, EngineError> {
         let Some(event) = self.scheduler.pop_next() else {
-            return Ok(false);
+            return Ok(None);
         };
         self.clock.advance_to(event.key.time)?;
         self.stats.events_executed += 1;
 
         match event.kind {
-            EventKind::TopologyMutation(mutation) => self.apply_mutation(mutation)?,
+            EventKind::TopologyMutation(mutation) => {
+                let dispatched = self.apply_mutation(mutation)?;
+                Ok(Some(dispatched))
+            }
             EventKind::ControlTimer { device_id, tag } => {
-                self.push_log(SimEventKind::ControlTimerFired { device_id, tag })?;
+                self.push_log(SimEventKind::ControlTimerFired {
+                    device_id,
+                    tag: tag.clone(),
+                })?;
+                Ok(Some(DispatchedEvent::ControlTimerFired { device_id, tag }))
             }
             EventKind::PacketTx { link_id, direction } => {
                 self.handle_packet_tx(link_id, direction)?;
+                Ok(Some(DispatchedEvent::Internal))
             }
             EventKind::PacketArrival {
                 link_id,
-                direction: _,
+                direction,
                 to_device,
                 created_at,
                 packet,
             } => {
-                self.handle_packet_arrival(link_id, to_device, created_at, packet)?;
+                let arrived =
+                    self.receive_packet_arrival(link_id, direction, to_device, created_at, packet)?;
+                Ok(Some(arrived))
             }
-            EventKind::TelemetrySample => {}
+            EventKind::TelemetrySample => Ok(Some(DispatchedEvent::Internal)),
         }
+    }
 
+    /// Execute the single next scheduled discrete event, delivering arrivals directly.
+    ///
+    /// Returns `Ok(false)` when the priority queue is empty.
+    pub fn step(&mut self) -> Result<bool, EngineError> {
+        let Some(dispatched) = self.step_event()? else {
+            return Ok(false);
+        };
+        if let DispatchedEvent::PacketArrived {
+            link_id,
+            to_device,
+            created_at,
+            packet,
+            ..
+        } = dispatched
+        {
+            self.record_packet_delivered(
+                packet.id,
+                link_id,
+                to_device,
+                created_at,
+                packet.size_bytes,
+            )?;
+        }
         Ok(true)
     }
 
@@ -474,7 +633,10 @@ impl SimEngine {
         Ok(hex)
     }
 
-    fn apply_mutation(&mut self, mutation: TopologyMutation) -> Result<(), EngineError> {
+    fn apply_mutation(
+        &mut self,
+        mutation: TopologyMutation,
+    ) -> Result<DispatchedEvent, EngineError> {
         let res: Result<(), EngineError> = (|| match &mutation {
             TopologyMutation::SetLinkAdminUp { link_id, admin_up } => {
                 self.topology.set_link_admin_up(*link_id, *admin_up)?;
@@ -544,11 +706,20 @@ impl SimEngine {
         })();
 
         match res {
-            Ok(()) => self.push_log(SimEventKind::MutationApplied { mutation }),
-            Err(err) => self.push_log(SimEventKind::MutationRejected {
-                mutation,
-                reason: err.to_string(),
-            }),
+            Ok(()) => {
+                self.push_log(SimEventKind::MutationApplied {
+                    mutation: mutation.clone(),
+                })?;
+                Ok(DispatchedEvent::MutationApplied(mutation))
+            }
+            Err(err) => {
+                let reason = err.to_string();
+                self.push_log(SimEventKind::MutationRejected {
+                    mutation: mutation.clone(),
+                    reason: reason.clone(),
+                })?;
+                Ok(DispatchedEvent::MutationRejected { mutation, reason })
+            }
         }
     }
 
@@ -739,29 +910,24 @@ impl SimEngine {
         Ok(())
     }
 
-    fn handle_packet_arrival(
+    fn receive_packet_arrival(
         &mut self,
         link_id: LinkId,
+        direction: LinkDirection,
         to_device: DeviceId,
         created_at: SimTime,
         packet: SimPacket,
-    ) -> Result<(), EngineError> {
-        let link_up = self
-            .link_runtimes
-            .get(&link_id)
-            .is_some_and(|r| r.config.admin_up);
-        let dst_up = self.device_up.get(&to_device).copied().unwrap_or(false);
+    ) -> Result<DispatchedEvent, EngineError> {
+        let link_up = self.link_is_up(link_id);
+        let dst_up = self.device_is_up(to_device);
         if !link_up || !dst_up {
-            self.stats.record_drop(DropReason::LinkDown);
-            self.record_lifecycle(
+            self.record_packet_dropped(
                 packet.id,
                 Some(link_id),
                 Some(to_device),
-                PacketState::Dropped,
-                None,
-                Some(DropReason::LinkDown),
+                DropReason::LinkDown,
             )?;
-            return Ok(());
+            return Ok(DispatchedEvent::Internal);
         }
 
         self.stats.packets_received += 1;
@@ -773,19 +939,13 @@ impl SimEngine {
             None,
             None,
         )?;
-
-        let latency = self.clock.now().saturating_sub(created_at).as_nanos() as u128;
-        self.stats.packets_delivered += 1;
-        self.stats.bytes_delivered += packet.size_bytes;
-        self.stats.total_latency_ns += latency;
-        self.record_lifecycle(
-            packet.id,
-            Some(link_id),
-            Some(to_device),
-            PacketState::Delivered,
-            None,
-            None,
-        )
+        Ok(DispatchedEvent::PacketArrived {
+            link_id,
+            direction,
+            to_device,
+            created_at,
+            packet,
+        })
     }
 
     fn record_lifecycle(

@@ -15,8 +15,8 @@ pub use clock::SimClock;
 pub use engine::{RunSummary, SimEngine};
 pub use error::EngineError;
 pub use event::{
-    EventKey, EventKind, EventPriority, LinkDirection, ScheduledEvent, SimEventKind,
-    SimEventRecord, TopologyMutation,
+    DispatchedEvent, EventKey, EventKind, EventPriority, LinkDirection, ScheduledEvent,
+    SimEventKind, SimEventRecord, TopologyMutation,
 };
 pub use link_runtime::{
     DirectionalTxQueue, LinkRuntime, QueuedFrame, compute_serialization_ns, sample_jitter_ns,

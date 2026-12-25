@@ -1,6 +1,6 @@
 # IMPERIUM — Phased Implementation Plan
 
-> **Status:** Phase 1 Complete (Awaiting Explicit User Approval for Phase 2)  
+> **Status:** Phase 2 Complete (Awaiting Explicit User Approval for Phase 3)  
 > **Rule:** Every phase requires explicit user approval before starting.  
 > **Last Updated:** 2026-12-25
 
@@ -97,8 +97,10 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
 - **Risks**: Over-designing generic packet payloads before Phase 2; mitigated by minimal opaque `SimPacket` envelope carrying typed `payload` bytes/enum.
 - **Complexity**: High.
 
-### Phase 2 — Layer 2: Ethernet II, Hubs, Switches, MAC Learning & ARP
+### Phase 2 — Layer 2: Ethernet II, Hubs, Switches, MAC Learning & ARP *(Completed — Verified 2026-12-25)*
 - **Objective**: Create `imperium-net` with genuine L2 frame switching and dynamic ARP resolution driven exclusively by DES events.
+- **Verification Summary**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` (0 warnings), `cargo test --workspace --offline` (32/32 passed: `imperium-core` 9, `imperium-engine` 11, `imperium-net` 9, `imperium-cli` 3), `cargo tree --workspace --edges normal` (zero async/network/Firebase deps). Added official Apache-2.0 `LICENSE` and `license = "Apache-2.0"` workspace metadata.
+- **Known Phase 2 Notes**: No STP/RSTP (L2 loops bounded by engine queue/event limits); no Ethernet preamble/SFD/FCS or auto-padding below 60 bytes; no CSMA/CD collision domain on hubs; no gratuitous/proxy ARP or conflict detection; `DeviceConfig::processing_delay_ns` not yet injected as an extra switching delay timer; non-local IPv4 destinations return `NetError::NonLocalDestination` (IPv4 routing starts in Phase 3). Benchmarks remain unrun until Phase 11.
 - **Exact Deliverables**:
   - Ethernet II frame model & validation (`src_mac`, `dst_mac`, `ethertype`, payload bounds).
   - `Hub` (flood all except ingress) and `Switch` (MAC learning, MAC move, aging timer on `SimTime`, bounded MAC table, unicast forward vs broadcast/unknown flood).
@@ -282,7 +284,7 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
   - Security review checklist: input fuzz/bounds, WS origin/ticket/rate limits, CORS, CSP headers, secret scan, `cargo audit` / `pnpm audit`, dependency license check.
   - `docker/` multi-stage Dockerfiles (non-root user, minimal runtime image) + `docker-compose.yml` (local guest mode by default).
   - `.github/workflows/`: `cargo fmt`, `clippy`, `test`, `tsc`, lint, `vitest`, `playwright`, Docker build.
-  - Complete open-source docs: `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE` (MIT or Apache-2.0 — confirm with user).
+  - Complete open-source docs: `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE` (`Apache-2.0` — added in Phase 2).
 - **Architectural Decisions**: All ADRs finalized.
 - **Dependencies**: `criterion`, Docker, GitHub Actions.
 - **Test Requirements**:

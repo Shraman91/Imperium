@@ -10,7 +10,7 @@
 
 IMPERIUM is an open-source network simulation platform designed to let engineers, students, and educators construct, operate, inspect, visualize, and troubleshoot virtual computer networks. Every packet, queue overflow, link failure, delay, drop, and protocol decision is modeled inside a deterministic Rust discrete-event simulation (DES) engine — never mocked animations, and never real host network traffic.
 
-> **Current Status:** **Phase 1 complete** (`imperium-core`, `imperium-engine`, `imperium-cli`). Protocols (L2–L7), Axum REST/WebSocket API, and the Next.js/React Flow/PixiJS workspace are planned across Phases 2–11. See [Status & Roadmap](#status--roadmap) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+> **Current Status:** **Phase 2 complete** (`imperium-core`, `imperium-engine`, `imperium-net` L2, `imperium-cli`). L3–L7 protocols, Axum REST/WebSocket API, and the Next.js/React Flow/PixiJS workspace are planned across Phases 3–11. See [Status & Roadmap](#status--roadmap) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ---
 
@@ -45,9 +45,10 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
         │
   imperium-cli       Headless fixture runner (`run`, `verify-replay`)
 
-  [Planned — Phases 2–5]
-  imperium-net       L2–L7 protocols, routing algorithms, virtual devices,
-        ▲            sandboxed virtual CLI parser, scenarios, sim metrics
+  [Implemented — Phase 2 (L2)]
+  imperium-net       Ethernet II, Hub, Switch (MAC learning/move/aging),
+        ▲            dynamic ARP (+ hold queue/expiry/retries), L2Network
+        │            [Planned Phases 3–4, 8: L3–L7, routing, CLI, scenarios]
         │
   imperium-api       Tokio session actors, Axum REST/WS (dual lanes),
                      Local Guest & optional Firebase JWKS auth,
@@ -81,6 +82,12 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
 - Scheduled `TopologyMutation` events (`SetLinkAdminUp`, `SetDeviceAdminUp`, `UpdateLinkConfig`, `AddDevice`, `RemoveDevice`, `AddLink`, `RemoveLink`) that drain queued frames with `DropReason::LinkDown` and reject invalid mutations via `SimEventKind::MutationRejected` without aborting runs.
 - Bounded in-memory event log ring, `EngineStats` counters, complete JSON `SimSnapshot` save/restore, SHA-256 `state_hash()`, and `ReplayTrace` execution.
 
+### `crates/imperium-net` (Phase 2 — Layer 2)
+- `protocols::ethernet`: Ethernet II 14-byte header + up to 1500-byte payload binary codec with strict length validation.
+- `protocols::arp`: 28-byte Ethernet/IPv4 ARP Request/Reply wire codec, per-interface `BTreeMap` cache with `SimTime` TTL expiration, bounded per-IP FIFO hold queue, and generation-tagged retry timers emitting `DropReason::QueueFull` / `DropReason::ArpTimeout`.
+- `devices::hub` & `devices::switch`: stateless repeater hub flooding and L2 learning switch (unicast learning, MAC moves via link replug, `SimTime` aging, same-port filtering, deterministic ascending-port floods, oldest-entry bounded eviction).
+- `L2Network`: DES-driven Layer 2 runtime with JSON-safe `L2Snapshot` save/restore and SHA-256 `state_hash()`. Non-local IPv4 destinations return `NetError::NonLocalDestination` (L3 routing begins in Phase 3).
+
 ### `crates/imperium-cli`
 - Headless CLI for running fixtures and verifying replay determinism (16 MiB bounded fixture read limit):
   - `imperium-cli run --fixture <path> [--seed <u64>] [--max-events <u64>] [--json]`
@@ -97,7 +104,8 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
 Imperium/
 ├── crates/
 │   ├── imperium-core/       # Core types, addressing, Topology graph, validation
-│   ├── imperium-engine/     # Headless deterministic DES engine, snapshots, replay
+│   ├── imperium-engine/     # Headless deterministic DES engine, dispatch hooks, snapshots, replay
+│   ├── imperium-net/        # Layer 2 protocols (Ethernet II, ARP), hub, switch, L2Network
 │   └── imperium-cli/        # Headless fixture runner & replay verifier
 ├── tests/
 │   └── fixtures/            # Reproducible JSON simulation fixtures
@@ -158,7 +166,7 @@ No Phase 1 crate depends on Tokio, Axum, Firebase, WebSockets, or host networkin
 
 ---
 
-## Verified Test Status (Phase 1)
+## Verified Test Status (Phase 2)
 
 Latest run (`cargo test --workspace --offline`, `cargo clippy --workspace --all-targets --offline -- -D warnings`, `cargo fmt --all -- --check`):
 
@@ -166,9 +174,10 @@ Latest run (`cargo test --workspace --offline`, `cargo clippy --workspace --all-
 |---|---|---|
 | `imperium-core` | `9 / 9` | `SimTime` overflow, `MacAddr` & `Ipv4Cidr` parsing/serde, property tests, topology round-trip, sorted neighbors, validation rejections, cascading remove |
 | `imperium-engine` | `11 / 11` | `u128` serialization math + monotonicity proptest, `EventPriority` tie-breaking, full packet lifecycle, queue overflow, TTL expiry, seeded loss/jitter reproducibility, JSON snapshot restore parity, replay trace parity, live link removal |
+| `imperium-net` | `9 / 9` | Ethernet II & ARP wire codecs/bounds, hub flooding, switch MAC learning/isolation/MAC move via replug/aging/bounded eviction, dynamic ARP miss/hold-queue/FIFO flush/cache hit/expiry/timeout/overflow, non-local rejection, multi-switch snapshot/replay determinism |
 | `imperium-cli` | `3 / 3` | JSON fixture execution, `verify-replay` on congested fixture, unknown subcommand rejection |
 
-**Total: 23 passed, 0 failed, 0 ignored.**  
+**Total: 32 passed, 0 failed, 0 ignored.**  
 *Performance benchmarks have not been run yet (scheduled for Phase 11).*
 
 ---
@@ -179,8 +188,8 @@ Protocols are **not implemented yet** (Phases 2–4 & 8). When implemented, IMPE
 
 | Layer / Feature | Planned Simulated Behavior | Explicit Educational Simplifications |
 |---|---|---|
-| Ethernet II / Switch | Frame headers, MAC learning/move/aging, unicast/broadcast/flood | No STP/RSTP in MVP (loops bounded by queue/event caps); no CRC bit errors |
-| ARP | Dynamic Request/Reply, cache TTL expiry, bounded hold queue, retry/timeout | No gratuitous ARP or ARP spoofing in MVP |
+| Ethernet II / Switch *(Implemented Phase 2)* | Frame headers, MAC learning/move/aging, unicast/broadcast/flood, bounded eviction | No STP/RSTP (loops bounded by queue/event caps); no preamble/SFD/FCS or auto-padding below 60 bytes |
+| ARP *(Implemented Phase 2)* | Dynamic Request/Reply, cache TTL expiry, bounded hold queue, retry/timeout | No gratuitous ARP, proxy ARP, conflict detection (RFC 5227), or ARP spoofing defenses |
 | IPv4 / CIDR / LPM | Prefix validation, LPM + deterministic tie-break, TTL decrement | No IP options, DSCP/ECN, fragmentation/MTU reassembly, or header checksum recalculation |
 | ICMP & `traceroute` | Echo Req/Rep, Time Exceeded, Dest Unreachable, error-loop guard | `traceroute` uses incrementing-TTL ICMP probes instead of UDP high-port probes |
 | UDP | Src/dst ports, length, port demuxing | No checksum verification |
@@ -207,8 +216,8 @@ All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp
 |---|---|---|
 | Phase 0 | Architecture, ADRs (0001–0005), verified project skills, implementation plan | Complete |
 | Phase 1 | `imperium-core`, `imperium-engine`, headless `imperium-cli`, fixtures | Complete |
-| Phase 2 | `imperium-net` L2: Ethernet II, hubs, switches, MAC learning/aging, dynamic ARP | Pending approval |
-| Phase 3 | L3: IPv4, CIDR, LPM, static routing, ICMP, Dijkstra, Bellman-Ford, core virtual CLI | Planned |
+| Phase 2 | `imperium-net` L2: Ethernet II, hubs, switches, MAC learning/aging, dynamic ARP | Complete |
+| Phase 3 | L3: IPv4, CIDR, LPM, static routing, ICMP, Dijkstra, Bellman-Ford, core virtual CLI | Pending approval |
 | Phase 4 | L4 & App basics: UDP, educational TCP state machine, DNS caching, DHCP leases | Planned |
 | Phase 5 | `imperium-api`: Axum REST, dual-lane WebSockets, session isolation, auth, runtime metrics | Planned |
 | Phase 6 | `apps/web`: Next.js shell, React Flow editor (draft/runtime split), device inspector | Planned |
@@ -251,4 +260,4 @@ All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp
 
 ## License
 
-License selection is pending confirmation (planned: `MIT`, `Apache-2.0`, or dual `MIT OR Apache-2.0`). A `LICENSE` file will be added once confirmed.
+Licensed under the [Apache License, Version 2.0](LICENSE).
