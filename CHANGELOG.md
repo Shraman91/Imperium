@@ -4,6 +4,19 @@ All notable changes to IMPERIUM are documented in this file.
 
 ## [Unreleased]
 
+### Phase 5 — Axum REST API, Dual-Lane WebSockets & Session Runtime (2026-12-26)
+- Added read-only helpers `SimEngine::link_queue_depths()`, `NetworkSim::link_queue_depths()`, and `NetworkSim::total_tcp_retransmits()` for O(links)/O(connections) telemetry sampling.
+- Serialized `SimRngState::word_pos` and `EngineStats::total_latency_ns` (`u128`) as decimal strings in `imperium-engine` snapshots so tagged JSON envelopes and JS/TS clients preserve full 128-bit precision.
+- Added `crates/imperium-api`:
+  - `config`: environment loading, strict CORS allowlist (no wildcard `*`), resource caps, and production fail-closed auth guard.
+  - `error`: structured `{ v: 1, error: { code, message } }` JSON responses without leaking internal details.
+  - `metrics`: dedicated isolated Prometheus `Registry` served separately on `IMPERIUM_METRICS_BIND` (`/metrics`) with strictly bounded low-cardinality real runtime metrics only (zero simulated network metrics or `session_id`/`packet_id`/`link_id` labels).
+  - `wire`: versioned `{"type", "data"}` envelopes (`ControlEvent`, `WsCommandPayload`, `WsClientFrame`, `WsServerFrame`) with `serde_json::from_value` deserializers bypassing `serde::de::Content` map-key/`u128` errors, boxed large variants, `PacketBatch` + `AggregatedPulse` decimation, and `TelemetrySnapshot`.
+  - `auth` & `storage`: `LocalGuest` mode (server-minted 256-bit CSPRNG `HttpOnly; SameSite=Lax` cookie, SHA-256-hashed disk registry), optional `--features firebase` RS256 JWKS verifier (fails closed without feature), explicit rejection of spoofable `Bearer dev:` / `?devUser=` / WS URL query credentials, single-use 30s opaque WS tickets sent in initial `Authenticate` frame, and atomic local JSON project persistence with strict path validation and quotas.
+  - `session`: isolated per-session Tokio actors (`mpsc(128)` bounded inbox), atomic snapshot/replay-ring (`2,048` entries) attach, deterministic control-tick mutation scheduling, clone-via-snapshot fork, idle session eviction, graceful shutdown, and RFC 4180 + formula-neutralized CSV event export.
+  - `routes` & `main`: `/healthz`, `/readyz`, `/api/v1/...`, dual-lane `/api/v1/ws` (closing lagged control consumers with `4001 ResyncRequired`; skipping lagged lossy visual frames while incrementing `imperium_ws_visual_drops_total`), body-size limits, request timeouts, and matched-route Prometheus middleware.
+- Verified 53/53 workspace tests (`imperium-api`: 5, `imperium-cli`: 3, `imperium-core`: 9, `imperium-engine`: 11, `imperium-net` `l2_tests`: 9 + `l3_tests`: 9 + `l4_tests`: 7), clean `cargo clippy --workspace --all-targets --offline -- -D warnings`, clean `cargo fmt --all -- --check`, zero security-sweep matches in `imperium-api/src`, and confirmed via `cargo tree` that `imperium-core`, `imperium-engine`, `imperium-net`, and `imperium-cli` remain free of Tokio/Axum/Firebase/WebSocket dependencies.
+
 ### Phase 4 — Layer 4 & App Basics: UDP, TCP State Machine, DNS & DHCP (2026-12-26)
 - Extended `IpProtocol` with `Tcp (6)` and `Udp (17)` and added `NetworkSim::run_until(max_time, max_events)` for bounded virtual-time stepping.
 - Added Phase 4 modules in `crates/imperium-net`:

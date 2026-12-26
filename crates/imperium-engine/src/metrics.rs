@@ -28,6 +28,7 @@ pub struct EngineStats {
     /// Total bytes delivered across completed packets.
     pub bytes_delivered: u64,
     /// Cumulative end-to-end virtual latency (nanoseconds) across delivered packets.
+    #[serde(with = "crate::snapshot::serde_u128_str")]
     pub total_latency_ns: u128,
     /// Peak occupancy seen across any single directional TX queue (packets).
     pub max_tx_queue_depth_seen: usize,

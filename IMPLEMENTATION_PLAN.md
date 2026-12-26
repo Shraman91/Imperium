@@ -1,6 +1,6 @@
 # IMPERIUM — Phased Implementation Plan
 
-> **Status:** Phase 4 Complete (Awaiting Explicit User Approval for Phase 5)  
+> **Status:** Phase 5 Complete (Awaiting Explicit User Approval for Phase 6)  
 > **Rule:** Every phase requires explicit user approval before starting.  
 > **Last Updated:** 2026-12-26
 
@@ -29,7 +29,7 @@ All five workspace skills live under `.agents/skills/` and passed baseline-vs-sk
 
 Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock`, `pnpm-lock.yaml`) are committed when created in Phases 1 and 6.
 
-- **Rust (locked in `Cargo.lock` for Phase 1 crates)**: `petgraph 0.8.3`, `serde 1.0.230`, `serde_json 1.0.157`, `thiserror 2.0.24`, `rand 0.10.5`, `rand_chacha 0.10.1`, `sha2 0.10.9`, `proptest 1.12.0` (dev). *(Note: dropped `ipnet` because `ipnet 0.11` lacks a `serde` feature; implemented `Ipv4Cidr` directly over `std::net::Ipv4Addr` with zero extra dependency.)* Planned for Phase 5/11: `tokio 1.55`, `axum 0.8`, `tower-http 0.7`, `tracing 0.1`, `tracing-subscriber 0.3`, `prometheus 0.14`, `criterion 0.8`.
+- **Rust (locked in `Cargo.lock` for Phases 1–5 crates)**: `petgraph 0.8.3`, `serde 1.0.230`, `serde_json 1.0.157`, `thiserror 2.0.24`, `rand 0.10.5`, `rand_chacha 0.10.1`, `sha2 0.10.9`, `proptest 1.12.0` (dev), `tokio 1.55.0`, `axum 0.8.9`, `tower 0.5.3` (dev), `tower-http 0.7.1`, `futures-util 0.3.34`, `prometheus 0.14.0`, `tracing 0.1.45`, `tracing-subscriber 0.3.24`, `uuid 1.30.0`, `getrandom 0.4.4`, `http 1.6.0`, `tokio-tungstenite 0.30.0` (dev); optional `firebase` feature adds `jsonwebtoken 12.0.0` (`rust_crypto`) + `reqwest 0.13.5` (`native-tls`, `json`). *(Note: dropped `ipnet` because `ipnet 0.11` lacks a `serde` feature; implemented `Ipv4Cidr` directly over `std::net::Ipv4Addr`.)* Planned for Phase 11: `criterion 0.8`.
 - **Frontend (Phase 6+)**: `next 16.5`, `react 19.3`, `typescript 5.x (strict)`, `tailwindcss 4.3`, `@xyflow/react 13.1`, `pixi.js 8.24`, `zustand 5.1`, `@tanstack/react-query 5.108`, `motion 15` (`motion/react`), `gsap 3.15`, `firebase 13.5` (optional client-side Firestore/Auth), `vitest 5.1`, `@playwright/test 1.66`. *(Verify React 19 / Next 16 peer compatibility with `@xyflow/react` and `shadcn/ui` at Phase 6 install time.)*
 
 ## Unnecessary Dependencies & Scope Cuts Flagged Upfront
@@ -161,8 +161,10 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
 - **Risks**: TCP edge-case explosion (out-of-order reassembly, duplicate ACK corner cases); mitigated by explicitly starting with verified stop-and-wait/single-gap Go-Back-N before extending to SACK/fast-recovery only if justified.
 - **Complexity**: Very High.
 
-### Phase 5 — Axum REST API, WebSocket Streaming & Session Runtime
+### Phase 5 — Axum REST API, WebSocket Streaming & Session Runtime *(Completed — Verified 2026-12-26)*
 - **Objective**: Expose the simulation engine through `imperium-api` with isolated session actors, bounded dual-lane WS streaming, auth modes, local JSON persistence, and separated Prometheus runtime metrics.
+- **Verification Summary**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` (0 warnings), `cargo test --workspace --offline` (53/53 passed: `imperium-api` 5, `imperium-cli` 3, `imperium-core` 9, `imperium-engine` 11, `imperium-net` `l2_tests` 9 + `l3_tests` 9 + `l4_tests` 7), `cargo tree -p imperium-core -p imperium-engine -p imperium-net -p imperium-cli --edges normal --depth 1` (zero Tokio/Axum/Firebase/WebSocket deps).
+- **Known Phase 5 Notes**: Optional `--features firebase` (`FirebaseJwtVerifier` using `jsonwebtoken` + `reqwest`) is gated and not yet compiled or live-tested against Google JWKS (scheduled alongside Firestore in Phase 9; selecting Firebase without the feature fails closed at startup). Dev-dependency `tokio-tungstenite 0.30` sits alongside `axum 0.8.9`'s transitive `tungstenite 0.29` (harmless for tests, align during Phase 11 dep audit). `SimRngState::word_pos` and `EngineStats::total_latency_ns` now serialize as decimal strings (`serde_u128_str`) and WS/control tagged envelopes use `{"type","data"}` with `serde_json::from_value` deserializers to avoid `serde::de::Content` rejecting `u128` and integer map keys (`BTreeMap<DeviceId, _>`). Benchmarks remain unrun until Phase 11.
 - **Exact Deliverables**:
   - `SessionManager` & per-session Tokio actor (`mpsc(128)` inbox, idle timeout cleanup, max sessions/devices/links/events limits, graceful shutdown).
   - Versioned REST API (`/api/v1/...`): session lifecycle (create/start/pause/resume/stop/reset/step/speed), topology commit/diff, scheduled fault injection, packet/event log query + JSON/CSV export, virtual CLI execution, session metrics endpoint, replay snapshot export/load.

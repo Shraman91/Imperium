@@ -964,6 +964,15 @@ impl NetworkSim {
         self.l4.dns_queries_sent
     }
 
+    /// Total TCP RTO retransmissions recorded across all tracked connections.
+    pub fn total_tcp_retransmits(&self) -> u64 {
+        self.l4
+            .tcp_connections
+            .values()
+            .map(TcpConnection::retransmit_count)
+            .sum()
+    }
+
     pub(crate) fn exec_dns_cli(
         &mut self,
         device_id: DeviceId,

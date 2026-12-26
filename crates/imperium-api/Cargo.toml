@@ -1,0 +1,40 @@
+[package]
+name = "imperium-api"
+description = "Authoritative Axum REST API, dual-lane WebSocket runtime, session manager, and Prometheus metrics for IMPERIUM."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+firebase = ["dep:jsonwebtoken", "dep:reqwest"]
+
+[dependencies]
+axum.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+http.workspace = true
+imperium-core.workspace = true
+imperium-engine.workspace = true
+imperium-net.workspace = true
+jsonwebtoken = { workspace = true, optional = true }
+prometheus.workspace = true
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

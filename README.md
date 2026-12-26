@@ -10,7 +10,7 @@
 
 IMPERIUM is an open-source network simulation platform designed to let engineers, students, and educators construct, operate, inspect, visualize, and troubleshoot virtual computer networks. Every packet, queue overflow, link failure, delay, drop, and protocol decision is modeled inside a deterministic Rust discrete-event simulation (DES) engine — never mocked animations, and never real host network traffic.
 
-> **Current Status:** **Phase 4 complete** (`imperium-core`, `imperium-engine`, `imperium-net` L2–L4 + DNS/DHCP + CLI, `imperium-cli`). Axum REST/WebSocket API and the Next.js/React Flow/PixiJS workspace are planned across Phases 5–11. See [Status & Roadmap](#status--roadmap) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+> **Current Status:** **Phase 5 complete** (`imperium-core`, `imperium-engine`, `imperium-net` L2–L4 + DNS/DHCP + CLI, `imperium-cli`, `imperium-api`). Next.js/React Flow editor and PixiJS visualization are planned across Phases 6–11. See [Status & Roadmap](#status--roadmap) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ---
 
@@ -51,9 +51,10 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
         │            LPM routing, BFS/Dijkstra/Bellman-Ford, virtual CLI
         │            [Planned Phases 8–9: Link-State, VLAN, NAT/FW/LB, scenarios]
         │
+  [Implemented — Phase 5 (Authoritative REST + Dual-Lane WS Runtime)]
   imperium-api       Tokio session actors, Axum REST/WS (dual lanes),
                      Local Guest & optional Firebase JWKS auth,
-                     real runtime Prometheus `/metrics`
+                     real runtime Prometheus `/metrics` (separate listener)
 
   [Planned — Phases 6–10]
   apps/web           Next.js (App Router) + TypeScript strict + Tailwind v4
@@ -93,6 +94,13 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
 - `cli`: sandboxed typed virtual CLI parser (`ping`, `traceroute`, `ip addr`, `ip route`, `arp`, `nslookup`, `dig`, `netstat`, `show interfaces`, `show mac-table`, `show routing-table`).
 - `L2Network` & `NetworkSim`: DES-driven runtimes with `run_until()`, JSON-safe snapshots, and SHA-256 `state_hash()`.
 
+### `crates/imperium-api` (Phase 5 — Authoritative REST API, Dual-Lane WS & Runtime Metrics)
+- Isolated per-session Tokio actors (`mpsc(128)` bounded inbox, idle cleanup, graceful shutdown, clone-via-snapshot fork).
+- Versioned `/api/v1/...` REST endpoints for session lifecycle, topology replace (stopped-only) vs scheduled deterministic mutations, sandboxed virtual CLI, event/packet query + RFC 4180 formula-neutralized CSV/JSON export, snapshot export/load, and Local Guest project CRUD.
+- Dual-lane `/api/v1/ws` authenticated by single-use 30s opaque tickets in the initial `Authenticate` frame (never query strings): reliable sequenced control lane (`session_epoch`, `seq`, `2,048`-entry replay ring, `4001 ResyncRequired` close on lag), lossy batched visual lane (`PacketBatch` + `AggregatedPulse` decimation), and conflated `watch` `TelemetrySnapshot`.
+- Local Guest Mode (256-bit CSPRNG `HttpOnly; SameSite=Lax` cookie, SHA-256-hashed registry), optional `--features firebase` RS256 JWKS verifier, explicit rejection of spoofable `Bearer dev:` / `?devUser=` bypasses, and fail-closed production boot guard.
+- Dedicated internal Prometheus `/metrics` listener exposing strictly bounded low-cardinality runtime metrics (never mixed with simulated network metrics).
+
 ### `crates/imperium-cli`
 - Headless CLI for running fixtures and verifying replay determinism (16 MiB bounded fixture read limit):
   - `imperium-cli run --fixture <path> [--seed <u64>] [--max-events <u64>] [--json]`
@@ -110,8 +118,9 @@ Imperium/
 ├── crates/
 │   ├── imperium-core/       # Core types, addressing, Topology graph, validation
 │   ├── imperium-engine/     # Headless deterministic DES engine, dispatch hooks, snapshots, replay
-│   ├── imperium-net/        # Layer 2 protocols (Ethernet II, ARP), hub, switch, L2Network
-│   └── imperium-cli/        # Headless fixture runner & replay verifier
+│   ├── imperium-net/        # Layer 2–4 protocols (Ethernet II, ARP, IPv4, ICMP, UDP, TCP), DNS, DHCP, routing, CLI
+│   ├── imperium-cli/        # Headless fixture runner & replay verifier
+│   └── imperium-api/        # Axum REST, dual-lane WS, isolated session actors, auth, Prometheus metrics
 ├── tests/
 │   └── fixtures/            # Reproducible JSON simulation fixtures
 ├── docs/
@@ -126,7 +135,7 @@ Imperium/
 └── .gitignore
 ```
 
-Planned directories added in later phases: `crates/imperium-net`, `crates/imperium-api`, `apps/web`, `benchmarks/`, `docker/`, `.github/workflows/`.
+Planned directories added in later phases: `apps/web`, `benchmarks/`, `docker/`, `.github/workflows/`.
 
 ---
 
@@ -171,7 +180,7 @@ No Phase 1 crate depends on Tokio, Axum, Firebase, WebSockets, or host networkin
 
 ---
 
-## Verified Test Status (Phase 4)
+## Verified Test Status (Phase 5)
 
 Latest run (`cargo test --workspace --offline`, `cargo clippy --workspace --all-targets --offline -- -D warnings`, `cargo fmt --all -- --check`):
 
@@ -183,9 +192,10 @@ Latest run (`cargo test --workspace --offline`, `cargo clippy --workspace --all-
 | `imperium-net` (`l3_tests`) | `9 / 9` | IPv4/ICMP codecs, LPM tie-breaking + proptest, sandboxed CLI parser, multi-subnet `ping` & `traceroute` over dynamic ARP, unreachable/bad gateway, routing loop TTL expiry, BFS/Dijkstra/Bellman-Ford convergence, L3 snapshot/replay determinism |
 | `imperium-net` (`l4_tests`) | `7 / 7` | UDP/TCP/DNS/DHCP wire codecs, UDP delivery & closed-port drop, TCP 3-way handshake/slow-start/windowing/FIN `TIME_WAIT`/RST, TCP RTO retransmission recovery under 25% loss, DNS lookup/cache hit/NXDOMAIN/TTL expiry + `nslookup`/`dig`/`netstat`, DHCP DORA unique leases & expiry, lossy TCP snapshot/replay determinism |
 | `imperium-cli` | `3 / 3` | JSON fixture execution, `verify-replay` on congested fixture, unknown subcommand rejection |
+| `imperium-api` (`api_tests`) | `5 / 5` | Production fail-closed guard, spoofed `Bearer dev:`/`?devUser=` rejection, guest cookie hashing & ownership isolation, traversal-safe project CRUD, session isolation/caps/clone/`409` topology conflict, CSV export, single-use WS tickets, dual-lane replay/epoch resync/pulse aggregation, `4001` slow-control close, Prometheus vs simulated metrics separation |
 
-**Total: 48 passed, 0 failed, 0 ignored.**  
-*Performance benchmarks have not been run yet (scheduled for Phase 11).*
+**Total: 53 passed, 0 failed, 0 ignored.**  
+*Performance benchmarks have not been run yet (scheduled for Phase 11). Optional `--features firebase` is gated and not yet live-tested (Phase 9).*
 
 ---
 
@@ -226,8 +236,8 @@ All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp
 | Phase 2 | `imperium-net` L2: Ethernet II, hubs, switches, MAC learning/aging, dynamic ARP | Complete |
 | Phase 3 | L3: IPv4, CIDR, LPM, static routing, ICMP, Dijkstra, Bellman-Ford, core virtual CLI | Complete |
 | Phase 4 | L4 & App basics: UDP, educational TCP state machine, DNS caching, DHCP leases | Complete |
-| Phase 5 | `imperium-api`: Axum REST, dual-lane WebSockets, session isolation, auth, runtime metrics | Pending approval |
-| Phase 6 | `apps/web`: Next.js shell, React Flow editor (draft/runtime split), device inspector | Planned |
+| Phase 5 | `imperium-api`: Axum REST, dual-lane WebSockets, session isolation, auth, runtime metrics | Complete |
+| Phase 6 | `apps/web`: Next.js shell, React Flow editor (draft/runtime split), device inspector | Pending approval |
 | Phase 7 | PixiJS packet overlay, packet inspector (JSON/CSV export), virtual terminal, metrics UI | Planned |
 | Phase 8 | Link-State routing, ECMP, 802.1Q VLAN, NAT/PAT, stateful firewall, load balancer, chaos engineering | Planned |
 | Phase 9 | 10 state-validated educational scenarios, optional Firebase/Firestore, replay UI | Planned |
@@ -236,7 +246,7 @@ All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp
 
 ---
 
-## Key Dependencies (Phase 1 Locked)
+## Key Dependencies (Phases 1–5 Locked)
 
 | Crate | Version | Purpose |
 |---|---|---|
@@ -244,10 +254,15 @@ All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp
 | `serde` / `serde_json` | `1.0.230` / `1.0.157` | Versioned JSON topology, snapshot & replay serialization |
 | `thiserror` | `2.0.24` | Typed error enums |
 | `rand` / `rand_chacha` | `0.10.5` / `0.10.1` | Portable seeded `ChaCha8Rng` |
-| `sha2` | `0.10.9` | Canonical SHA-256 `state_hash()` verification |
+| `sha2` | `0.10.9` | Canonical SHA-256 `state_hash()` & hashed cookies/tickets |
+| `tokio` / `axum` / `tower-http` | `1.55.0` / `0.8.9` / `0.7.1` | Isolated session actors, REST API, dual-lane WS (`imperium-api` only) |
+| `prometheus` | `0.14.0` | Dedicated low-cardinality runtime `/metrics` listener |
+| `tracing` / `tracing-subscriber` | `0.1.45` / `0.3.24` | Structured server logging |
+| `uuid` / `getrandom` | `1.30.0` / `0.4.4` | Session/guest IDs & 256-bit CSPRNG opaque tokens (`imperium-api` only) |
 | `proptest` *(dev)* | `1.12.0` | Property-based testing |
+| `tokio-tungstenite` / `tower` *(dev)* | `0.30.0` / `0.5.3` | End-to-end WS & REST integration tests |
 
-*(Note: `rand 0.10.5` transitively includes `getrandom 0.4.4`, though `SimRng` only uses explicit seeds.)*
+*(Core crates `imperium-core`, `imperium-engine`, `imperium-net`, and `imperium-cli` remain free of Tokio, Axum, Firebase, and WebSocket dependencies.)*
 
 ---
 

@@ -193,6 +193,11 @@ impl NetworkSim {
         self.arp_requests_sent
     }
 
+    /// Snapshot per-link directional TX queue depths as `(a_to_b_packets, b_to_a_packets)`.
+    pub fn link_queue_depths(&self) -> BTreeMap<LinkId, (usize, usize)> {
+        self.engine.link_queue_depths()
+    }
+
     /// Borrow switch MAC table, if device is a switch.
     pub fn switch_mac_table(
         &self,

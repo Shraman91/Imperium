@@ -10,6 +10,7 @@ pub struct SimRngState {
     /// Canonical 256-bit seed derived deterministically from session seed.
     pub seed: [u8; 32],
     /// Exact stream word position inside `ChaCha8Rng`.
+    #[serde(with = "crate::snapshot::serde_u128_str")]
     pub word_pos: u128,
 }
 

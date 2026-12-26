@@ -97,6 +97,19 @@ impl SimEngine {
         self.scheduler.len()
     }
 
+    /// Snapshot per-link directional TX queue depths as `(a_to_b_packets, b_to_a_packets)`.
+    pub fn link_queue_depths(&self) -> BTreeMap<LinkId, (usize, usize)> {
+        self.link_runtimes
+            .iter()
+            .map(|(&link_id, rt)| {
+                (
+                    link_id,
+                    (rt.tx_a_to_b.frames.len(), rt.tx_b_to_a.frames.len()),
+                )
+            })
+            .collect()
+    }
+
     /// Advance the virtual clock directly (used by replay drivers when idle between commands).
     pub fn advance_clock_to(&mut self, target: SimTime) -> Result<(), EngineError> {
         self.clock.advance_to(target)
