@@ -3,6 +3,7 @@
 //! Commands execute strictly against virtual device state inside the simulation engine;
 //! shell metacharacters, subprocesses, host DNS, and host sockets are never permitted.
 
+use crate::protocols::dns::normalize_domain;
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 use thiserror::Error;
@@ -75,6 +76,22 @@ pub enum CliCommand {
     ShowMacTable,
     /// Display formatted routing table.
     ShowRoutingTable,
+    /// Query virtual DNS server (or cache) for a domain's `A` record.
+    Nslookup {
+        /// Target domain name.
+        domain: String,
+        /// Optional explicit virtual DNS server IPv4 address.
+        server: Option<Ipv4Addr>,
+    },
+    /// Query virtual DNS server with verbose formatted output.
+    Dig {
+        /// Target domain name.
+        domain: String,
+        /// Optional explicit virtual DNS server IPv4 address.
+        server: Option<Ipv4Addr>,
+    },
+    /// Display bound UDP ports and TCP connection states on the virtual device.
+    Netstat,
 }
 
 const DISALLOWED_CHARS: [char; 10] = [';', '|', '&', '`', '$', '(', ')', '<', '>', '\\'];
@@ -111,6 +128,10 @@ pub fn parse_cli_command(line: &str) -> Result<CliCommand, CliError> {
                 "usage: show <interfaces|mac-table|routing-table>".to_string(),
             )),
         },
+        "nslookup" => parse_dns_cmd(args, false),
+        "dig" => parse_dns_cmd(args, true),
+        "netstat" if args.is_empty() => Ok(CliCommand::Netstat),
+        "netstat" => Err(CliError::InvalidSyntax("usage: netstat".to_string())),
         other => Err(CliError::UnknownCommand(other.to_string())),
     }
 }
@@ -253,6 +274,33 @@ fn next_arg<'a>(args: &'a [&str], idx: &mut usize, flag: &str) -> Result<&'a str
 fn parse_u64(raw: &str, flag: &str) -> Result<u64, CliError> {
     raw.parse::<u64>()
         .map_err(|_| CliError::InvalidSyntax(format!("invalid integer '{raw}' for '{flag}'")))
+}
+
+fn parse_dns_cmd(args: &[&str], is_dig: bool) -> Result<CliCommand, CliError> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(CliError::InvalidSyntax(if is_dig {
+            "usage: dig <domain> [@server_ip|server_ip]".to_string()
+        } else {
+            "usage: nslookup <domain> [server_ip]".to_string()
+        }));
+    }
+    let domain = normalize_domain(args[0])
+        .map_err(|_| CliError::InvalidSyntax(format!("invalid domain '{}'", args[0])))?;
+    let server = if let Some(raw_srv) = args.get(1) {
+        let stripped = raw_srv.strip_prefix('@').unwrap_or(raw_srv);
+        Some(
+            stripped
+                .parse::<Ipv4Addr>()
+                .map_err(|_| CliError::InvalidSyntax(format!("invalid DNS server '{raw_srv}'")))?,
+        )
+    } else {
+        None
+    };
+    if is_dig {
+        Ok(CliCommand::Dig { domain, server })
+    } else {
+        Ok(CliCommand::Nslookup { domain, server })
+    }
 }
 
 fn check_range(flag: &'static str, value: u64, min: u64, max: u64) -> Result<(), CliError> {

@@ -10,7 +10,7 @@
 
 IMPERIUM is an open-source network simulation platform designed to let engineers, students, and educators construct, operate, inspect, visualize, and troubleshoot virtual computer networks. Every packet, queue overflow, link failure, delay, drop, and protocol decision is modeled inside a deterministic Rust discrete-event simulation (DES) engine — never mocked animations, and never real host network traffic.
 
-> **Current Status:** **Phase 3 complete** (`imperium-core`, `imperium-engine`, `imperium-net` L2+L3/routing/CLI, `imperium-cli`). L4/App protocols (UDP/TCP/DNS/DHCP), Axum REST/WebSocket API, and the Next.js/React Flow/PixiJS workspace are planned across Phases 4–11. See [Status & Roadmap](#status--roadmap) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+> **Current Status:** **Phase 4 complete** (`imperium-core`, `imperium-engine`, `imperium-net` L2–L4 + DNS/DHCP + CLI, `imperium-cli`). Axum REST/WebSocket API and the Next.js/React Flow/PixiJS workspace are planned across Phases 5–11. See [Status & Roadmap](#status--roadmap) and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ---
 
@@ -45,11 +45,11 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
         │
   imperium-cli       Headless fixture runner (`run`, `verify-replay`)
 
-  [Implemented — Phases 2–3 (L2 + L3 + Routing + CLI)]
+  [Implemented — Phases 2–4 (L2–L4 + DNS/DHCP + Routing + CLI)]
   imperium-net       Ethernet II, Hub, Switch, dynamic ARP, IPv4, ICMP,
-        ▲            LPM routing table, BFS/Dijkstra/Bellman-Ford,
-        │            sandboxed virtual CLI parser, L2Network & NetworkSim
-        │            [Planned Phases 4, 8–9: L4–L7, NAT/FW/LB, scenarios]
+        ▲            UDP, educational TCP, DNS (TTL cache), DHCP (DORA),
+        │            LPM routing, BFS/Dijkstra/Bellman-Ford, virtual CLI
+        │            [Planned Phases 8–9: Link-State, VLAN, NAT/FW/LB, scenarios]
         │
   imperium-api       Tokio session actors, Axum REST/WS (dual lanes),
                      Local Guest & optional Firebase JWKS auth,
@@ -83,14 +83,15 @@ IMPERIUM consolidates its Rust workspace into **5 crates** with a strict acyclic
 - Scheduled `TopologyMutation` events (`SetLinkAdminUp`, `SetDeviceAdminUp`, `UpdateLinkConfig`, `AddDevice`, `RemoveDevice`, `AddLink`, `RemoveLink`) that drain queued frames with `DropReason::LinkDown` and reject invalid mutations via `SimEventKind::MutationRejected` without aborting runs.
 - Bounded in-memory event log ring, `EngineStats` counters, complete JSON `SimSnapshot` save/restore, SHA-256 `state_hash()`, and `ReplayTrace` execution.
 
-### `crates/imperium-net` (Phases 2–3 — Layer 2, Layer 3, Routing & CLI)
-- `protocols::ethernet`: Ethernet II 14-byte header + up to 1500-byte payload binary codec with strict length validation.
-- `protocols::arp`: 28-byte Ethernet/IPv4 ARP Request/Reply wire codec, per-interface `BTreeMap` cache with `SimTime` TTL expiration, bounded per-IP FIFO hold queue, and generation-tagged retry timers emitting `DropReason::QueueFull` / `DropReason::ArpTimeout`.
-- `protocols::ipv4` & `protocols::icmp`: 20-byte IPv4 codec (`<= 1480` payload MTU) and ICMP (`EchoRequest`, `EchoReply`, `DestUnreachable`, `TimeExceeded`) codec with error-loop guard (`is_icmp_error()`).
-- `routing::table` & `routing::algorithms`: deterministic Longest-Prefix Match `RoutingTable`, observable `bfs_reachability`, `dijkstra_shortest_paths`, and synchronous `bellman_ford_converge` (split horizon, `max_metric`, loop detection). Graph algorithms never bypass per-hop forwarding tables.
-- `devices::hub` & `devices::switch`: stateless repeater hub flooding and L2 learning switch (unicast learning, MAC moves via link replug, `SimTime` aging, same-port filtering, deterministic ascending-port floods, oldest-entry bounded eviction).
-- `cli`: sandboxed typed virtual CLI parser (`ping`, `traceroute`, `ip addr`, `ip route`, `arp`, `show interfaces`, `show mac-table`, `show routing-table`) rejecting shell metacharacters, unknown commands, and out-of-range flags.
-- `L2Network` & `NetworkSim`: DES-driven runtimes with JSON-safe snapshots and SHA-256 `state_hash()`. `ping` and `traceroute` use `ChaCha8Rng` ICMP IDs and `SimTime` RTTs across dynamic ARP and multi-hop routers.
+### `crates/imperium-net` (Phases 2–4 — Layer 2–4, DNS/DHCP, Routing & CLI)
+- `protocols::ethernet` & `protocols::arp`: Ethernet II 14-byte codec and 28-byte dynamic ARP with cache TTL, FIFO hold queue, and retry timers.
+- `protocols::ipv4` & `protocols::icmp`: 20-byte IPv4 codec (`Icmp`, `Tcp`, `Udp`) and ICMP (`EchoRequest`, `EchoReply`, `DestUnreachable`, `TimeExceeded`) with error-loop guard.
+- `protocols::udp` & `protocols::tcp`: 8-byte UDP codec (port binding, closed-port drop) and educational 20-byte TCP state machine (3-way handshake, Seq/Ack, RTO retransmission with backoff, sliding receive window, basic AIMD `cwnd`/`ssthresh`, `FIN`/`TIME_WAIT`, `RST`).
+- `protocols::dns` & `protocols::dhcp`: virtual `A`-record DNS over UDP port 53 (TTL cache, `NXDOMAIN`, `ServerFailure`) and simplified 33-byte local-broadcast DHCP DORA over UDP ports 67/68 (offer reservations, lease expiry).
+- `routing::table` & `routing::algorithms`: deterministic LPM `RoutingTable`, observable `bfs_reachability`, `dijkstra_shortest_paths`, and synchronous `bellman_ford_converge`.
+- `devices::hub` & `devices::switch`: stateless hub flooding and learning switch (MAC moves, aging, same-port filter, bounded eviction).
+- `cli`: sandboxed typed virtual CLI parser (`ping`, `traceroute`, `ip addr`, `ip route`, `arp`, `nslookup`, `dig`, `netstat`, `show interfaces`, `show mac-table`, `show routing-table`).
+- `L2Network` & `NetworkSim`: DES-driven runtimes with `run_until()`, JSON-safe snapshots, and SHA-256 `state_hash()`.
 
 ### `crates/imperium-cli`
 - Headless CLI for running fixtures and verifying replay determinism (16 MiB bounded fixture read limit):
@@ -170,7 +171,7 @@ No Phase 1 crate depends on Tokio, Axum, Firebase, WebSockets, or host networkin
 
 ---
 
-## Verified Test Status (Phase 3)
+## Verified Test Status (Phase 4)
 
 Latest run (`cargo test --workspace --offline`, `cargo clippy --workspace --all-targets --offline -- -D warnings`, `cargo fmt --all -- --check`):
 
@@ -178,31 +179,32 @@ Latest run (`cargo test --workspace --offline`, `cargo clippy --workspace --all-
 |---|---|---|
 | `imperium-core` | `9 / 9` | `SimTime` overflow, `MacAddr` & `Ipv4Cidr` parsing/serde, property tests, topology round-trip, sorted neighbors, validation rejections, cascading remove |
 | `imperium-engine` | `11 / 11` | `u128` serialization math + monotonicity proptest, `EventPriority` tie-breaking, full packet lifecycle, queue overflow, TTL expiry, seeded loss/jitter reproducibility, JSON snapshot restore parity, replay trace parity, live link removal |
-| `imperium-net` (`l2_tests`) | `9 / 9` | Ethernet II & ARP wire codecs/bounds, hub flooding, switch MAC learning/isolation/MAC move via replug/aging/bounded eviction, dynamic ARP miss/hold-queue/FIFO flush/cache hit/expiry/timeout/overflow, non-local rejection, multi-switch snapshot/replay determinism |
-| `imperium-net` (`l3_tests`) | `9 / 9` | IPv4/ICMP wire codecs & bounds, LPM deterministic tie-breaking + proptest, sandboxed CLI parser rejecting metacharacters/out-of-range flags, multi-subnet `ping` & `traceroute` through Switch/R1/R2/Server B with dynamic ARP, missing-route ICMP Unreachable, bad-gateway ARP timeout, routing loop TTL expiry, BFS/Dijkstra/Bellman-Ford convergence on link cut, L3 snapshot/replay determinism |
+| `imperium-net` (`l2_tests`) | `9 / 9` | Ethernet II & ARP wire codecs/bounds, hub flooding, switch MAC learning/isolation/MAC move/aging/bounded eviction, dynamic ARP lifecycle & overflow, multi-switch snapshot/replay determinism |
+| `imperium-net` (`l3_tests`) | `9 / 9` | IPv4/ICMP codecs, LPM tie-breaking + proptest, sandboxed CLI parser, multi-subnet `ping` & `traceroute` over dynamic ARP, unreachable/bad gateway, routing loop TTL expiry, BFS/Dijkstra/Bellman-Ford convergence, L3 snapshot/replay determinism |
+| `imperium-net` (`l4_tests`) | `7 / 7` | UDP/TCP/DNS/DHCP wire codecs, UDP delivery & closed-port drop, TCP 3-way handshake/slow-start/windowing/FIN `TIME_WAIT`/RST, TCP RTO retransmission recovery under 25% loss, DNS lookup/cache hit/NXDOMAIN/TTL expiry + `nslookup`/`dig`/`netstat`, DHCP DORA unique leases & expiry, lossy TCP snapshot/replay determinism |
 | `imperium-cli` | `3 / 3` | JSON fixture execution, `verify-replay` on congested fixture, unknown subcommand rejection |
 
-**Total: 41 passed, 0 failed, 0 ignored.**  
+**Total: 48 passed, 0 failed, 0 ignored.**  
 *Performance benchmarks have not been run yet (scheduled for Phase 11).*
 
 ---
 
 ## Protocol Scope & Honest Approximations
 
-Protocols are **not implemented yet** (Phases 2–4 & 8). When implemented, IMPERIUM distinguishes simulated behavior from educational simplifications and does **not** claim full RFC compliance (see [ADR-0005](docs/adr/0005-protocol-fidelity-and-virtual-cli.md)):
+L2–L4 and DNS/DHCP are implemented (Phases 2–4); HTTP/NAT/Firewall/LB/VLAN remain planned for Phase 8. IMPERIUM distinguishes simulated behavior from educational simplifications and does **not** claim full RFC compliance (see [ADR-0005](docs/adr/0005-protocol-fidelity-and-virtual-cli.md)):
 
-| Layer / Feature | Planned Simulated Behavior | Explicit Educational Simplifications |
+| Layer / Feature | Simulated Behavior | Explicit Educational Simplifications |
 |---|---|---|
 | Ethernet II / Switch *(Implemented Phase 2)* | Frame headers, MAC learning/move/aging, unicast/broadcast/flood, bounded eviction | No STP/RSTP (loops bounded by queue/event caps); no preamble/SFD/FCS or auto-padding below 60 bytes |
 | ARP *(Implemented Phase 2)* | Dynamic Request/Reply, cache TTL expiry, bounded hold queue, retry/timeout | No gratuitous ARP, proxy ARP, conflict detection (RFC 5227), or ARP spoofing defenses |
 | IPv4 / CIDR / LPM *(Implemented Phase 3)* | 20-byte header codec, prefix validation, LPM + deterministic tie-break, TTL decrement | No IP options, DSCP/ECN, fragmentation/MTU reassembly, or header checksum calculation (`0`) |
 | ICMP & `traceroute` *(Implemented Phase 3)* | Echo Req/Rep, Time Exceeded, Dest Unreachable, error-loop guard, `SimTime` RTT | Checksums omitted (`0`); 14-byte error summary; `traceroute` uses ICMP Echo probes rather than UDP high-port probes |
-| UDP | Src/dst ports, length, port demuxing | No checksum verification |
-| TCP | 3-way handshake, Seq/Ack, RTO retransmit, sliding window, basic AIMD cwnd, FIN/RST | No SACK, window scaling, timestamps, delayed ACK, full Karn's/CUBIC, or PAWS |
-| DNS & DHCP | `A` record lookup, TTL cache, expiry, NXDOMAIN; simplified DORA leases | No DNSSEC/iterative referrals/EDNS0; no DHCP relay agents or option negotiation |
+| UDP *(Implemented Phase 4)* | 8-byte header codec (`<= 1472` payload), port binding, closed-port drop | Checksum omitted (`0`) |
+| TCP *(Implemented Phase 4)* | 20-byte header codec, 11 states, 3-way handshake, Seq/Ack, RTO retransmit w/ backoff, sliding window, basic AIMD `cwnd`/`ssthresh`, `FIN`/`TIME_WAIT`, `RST` | No checksums (`0`), options, window scaling, timestamps, SACK, delayed ACK, fast retransmit, Karn's/Jacobson RTT, CUBIC/BBR, PAWS, or OOO reassembly |
+| DNS & DHCP *(Implemented Phase 4)* | `A` record over UDP/53, TTL cache, expiry, `NXDOMAIN`/`SERVFAIL`; local broadcast DORA over UDP/67–68, 10s offer reservations, lease expiry | Compact binary framing (no compression/BOOTP TLVs); no DNSSEC/referrals/CNAME/EDNS0; no DHCP relays/decline probing |
 | HTTP / NAT / Firewall / LB | Simplified HTTP/1.1, IPv4 PAT + expiry, stateful ACLs, RR/least-conn LB | No TLS, HTTP/2–3, IPv6, or full RFC conntrack |
 
-All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp`, `nslookup`, `dig`, `netstat`, `show ...`) will execute strictly through a typed parser against virtual device state — never on the host OS.
+All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp`, `nslookup`, `dig`, `netstat`, `show ...`) execute strictly through a typed parser against virtual device state — never on the host OS.
 
 ---
 
@@ -223,8 +225,8 @@ All virtual terminal commands (`ping`, `traceroute`, `ip addr`, `ip route`, `arp
 | Phase 1 | `imperium-core`, `imperium-engine`, headless `imperium-cli`, fixtures | Complete |
 | Phase 2 | `imperium-net` L2: Ethernet II, hubs, switches, MAC learning/aging, dynamic ARP | Complete |
 | Phase 3 | L3: IPv4, CIDR, LPM, static routing, ICMP, Dijkstra, Bellman-Ford, core virtual CLI | Complete |
-| Phase 4 | L4 & App basics: UDP, educational TCP state machine, DNS caching, DHCP leases | Pending approval |
-| Phase 5 | `imperium-api`: Axum REST, dual-lane WebSockets, session isolation, auth, runtime metrics | Planned |
+| Phase 4 | L4 & App basics: UDP, educational TCP state machine, DNS caching, DHCP leases | Complete |
+| Phase 5 | `imperium-api`: Axum REST, dual-lane WebSockets, session isolation, auth, runtime metrics | Pending approval |
 | Phase 6 | `apps/web`: Next.js shell, React Flow editor (draft/runtime split), device inspector | Planned |
 | Phase 7 | PixiJS packet overlay, packet inspector (JSON/CSV export), virtual terminal, metrics UI | Planned |
 | Phase 8 | Link-State routing, ECMP, 802.1Q VLAN, NAT/PAT, stateful firewall, load balancer, chaos engineering | Planned |

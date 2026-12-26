@@ -4,6 +4,16 @@ All notable changes to IMPERIUM are documented in this file.
 
 ## [Unreleased]
 
+### Phase 4 — Layer 4 & App Basics: UDP, TCP State Machine, DNS & DHCP (2026-12-26)
+- Extended `IpProtocol` with `Tcp (6)` and `Udp (17)` and added `NetworkSim::run_until(max_time, max_events)` for bounded virtual-time stepping.
+- Added Phase 4 modules in `crates/imperium-net`:
+  - `protocols::udp`: 8-byte UDP wire codec (`<= 1472` payload), port binding, delivery, and explicit `DropReason::UnsupportedProtocol` on closed ports.
+  - `protocols::tcp`: 20-byte TCP segment codec, full 11-state connection enum, 3-way handshake, `ChaCha8Rng` ISS/ephemeral ports, sliding receive window, basic AIMD congestion control (`cwnd`, `ssthresh`), `SimTime` RTO retransmission with exponential backoff, graceful `FIN`/`TIME_WAIT` close, and `RST` on closed ports.
+  - `protocols::dns`: compact binary `A`-record codec over simulated UDP port 53, strict hostname validation, case normalization, `NXDOMAIN`/`ServerFailure`, and bounded `SimTime` TTL client caching.
+  - `protocols::dhcp`: compact 33-byte local-broadcast DORA codec over simulated UDP ports 67/68, deterministic lowest-free-IP pool allocation with 10s offer reservations, duplicate avoidance, client route/DNS installation on `Ack`, and `SimTime` lease expiration timers.
+  - `l4_ops`: modular L4/App handlers attached to `NetworkSim`, snapshot-safe `L4State`, and extended sandboxed CLI commands (`nslookup`, `dig`, `netstat`).
+- Verified 48/48 workspace tests (`imperium-core`: 9, `imperium-engine`: 11, `imperium-net` `l2_tests`: 9 + `l3_tests`: 9 + `l4_tests`: 7, `imperium-cli`: 3), clean `cargo clippy --workspace --all-targets --offline -- -D warnings`, clean `cargo fmt`, and zero async/network/Firebase dependencies.
+
 ### Phase 3 — Layer 3: IPv4, CIDR, Static Routing, ICMP, Dijkstra & Bellman-Ford (2026-12-25)
 - Added `SimEngine::next_u64()` helper exposing the session's portable `ChaCha8Rng` for deterministic protocol identifiers.
 - Added Phase 3 modules in `crates/imperium-net`:

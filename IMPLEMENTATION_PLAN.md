@@ -1,8 +1,8 @@
 # IMPERIUM — Phased Implementation Plan
 
-> **Status:** Phase 3 Complete (Awaiting Explicit User Approval for Phase 4)  
+> **Status:** Phase 4 Complete (Awaiting Explicit User Approval for Phase 5)  
 > **Rule:** Every phase requires explicit user approval before starting.  
-> **Last Updated:** 2026-12-25
+> **Last Updated:** 2026-12-26
 
 ---
 
@@ -138,8 +138,10 @@ Versions checked against crates.io / npmjs on 2026-12-25. Lockfiles (`Cargo.lock
 - **Risks**: Count-to-infinity event storm in Bellman-Ford; mitigated by explicit max metric (infinity = 16 / configurable) + split horizon toggle + bounded event queue.
 - **Complexity**: High.
 
-### Phase 4 — Layer 4 & App Basics: UDP, TCP State Machine, DNS & DHCP
+### Phase 4 — Layer 4 & App Basics: UDP, TCP State Machine, DNS & DHCP *(Completed — Verified 2026-12-26)*
 - **Objective**: Implement UDP datagrams, an educational stateful TCP engine, DNS resolution/caching, and DHCP lease assignment.
+- **Verification Summary**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --offline -- -D warnings` (0 warnings), `cargo test --workspace --offline` (48/48 passed: `imperium-core` 9, `imperium-engine` 11, `imperium-net` `l2_tests` 9 + `l3_tests` 9 + `l4_tests` 7, `imperium-cli` 3), `cargo tree --workspace --edges normal --depth 1` (zero async/network/Firebase deps).
+- **Known Phase 4 Notes**: UDP/TCP checksums omitted (`0`); TCP omits options, window scaling, timestamps, SACK, delayed ACK, fast retransmit/recovery (3 dup ACKs), Karn's/Jacobson RTT estimation, CUBIC/BBR, PAWS, and out-of-order reassembly (out-of-order segments are discarded and cumulatively re-ACKed); passive connections auto-send `FIN` from `CloseWait` when send queue is empty; DNS uses compact binary framing for `A` records only (no DNSSEC, CNAME, referrals, or EDNS0); DHCP uses compact 33-byte local L2 broadcast DORA with 10s offer reservations (no relay agents, option TLV, or ARP decline probing). Benchmarks remain unrun until Phase 11.
 - **Exact Deliverables**:
   - UDP datagrams & port demuxing.
   - TCP state machine (`CLOSED`, `LISTEN`, `SYN_SENT`, `SYN_RECEIVED`, `ESTABLISHED`, `FIN_WAIT_1/2`, `CLOSE_WAIT`, `CLOSING`, `LAST_ACK`, `TIME_WAIT`): 3-way handshake, Seq/Ack numbers, RTO retransmission timer (`SimTime`), sliding receive window, basic AIMD congestion window (`cwnd`, `ssthresh`), graceful FIN & RST termination.

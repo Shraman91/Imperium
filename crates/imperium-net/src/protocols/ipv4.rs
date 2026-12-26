@@ -17,11 +17,15 @@ pub const IPV4_HEADER_LEN: usize = 20;
 /// Maximum IPv4 payload fitting inside a standard 1500-byte Ethernet payload.
 pub const MAX_IPV4_PAYLOAD: usize = 1_480;
 
-/// IPv4 protocol field values supported in Phase 3.
+/// IPv4 protocol field values supported through Phase 4.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub enum IpProtocol {
     /// Internet Control Message Protocol (`1`).
     Icmp,
+    /// Transmission Control Protocol (`6`).
+    Tcp,
+    /// User Datagram Protocol (`17`).
+    Udp,
     /// Unrecognized or unimplemented protocol number.
     Unknown(u8),
 }
@@ -31,6 +35,8 @@ impl IpProtocol {
     pub const fn to_u8(self) -> u8 {
         match self {
             Self::Icmp => 1,
+            Self::Tcp => 6,
+            Self::Udp => 17,
             Self::Unknown(v) => v,
         }
     }
@@ -39,6 +45,8 @@ impl IpProtocol {
     pub const fn from_u8(value: u8) -> Self {
         match value {
             1 => Self::Icmp,
+            6 => Self::Tcp,
+            17 => Self::Udp,
             other => Self::Unknown(other),
         }
     }

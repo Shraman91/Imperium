@@ -12,6 +12,7 @@ use crate::NetError;
 use crate::cli::{CliCommand, parse_cli_command};
 use crate::devices::hub;
 use crate::devices::switch::{MacTableEntry, SwitchAction, SwitchConfig, SwitchState};
+use crate::l4_ops::L4State;
 use crate::protocols::arp::{
     ArpConfig, ArpEnqueueOutcome, ArpOperation, ArpPacket, ArpRetryOutcome, ArpTable, HeldFrame,
 };
@@ -106,22 +107,25 @@ pub struct NetworkSnapshot {
     pub arp_requests_sent: u64,
     /// Total ARP Reply frames emitted.
     pub arp_replies_sent: u64,
+    /// L4 (`UDP`/`TCP`) and application (`DNS`/`DHCP`) state.
+    pub(crate) l4: L4State,
 }
 
-/// Deterministic L2/L3 simulation runtime executing strictly through `SimEngine`.
+/// Deterministic L2/L3/L4 simulation runtime executing strictly through `SimEngine`.
 pub struct NetworkSim {
-    engine: SimEngine,
+    pub(crate) engine: SimEngine,
     switch_config: SwitchConfig,
     arp_config: ArpConfig,
     switches: BTreeMap<DeviceId, SwitchState>,
     arp_tables: BTreeMap<DeviceId, BTreeMap<InterfaceId, ArpTable>>,
-    routing_tables: BTreeMap<DeviceId, RoutingTable>,
+    pub(crate) routing_tables: BTreeMap<DeviceId, RoutingTable>,
     ping_sessions: BTreeMap<u64, PingSession>,
     traceroute_sessions: BTreeMap<u64, TracerouteSession>,
     next_session_id: u64,
     cli_output: BTreeMap<DeviceId, VecDeque<String>>,
     arp_requests_sent: u64,
     arp_replies_sent: u64,
+    pub(crate) l4: L4State,
 }
 
 impl NetworkSim {
@@ -170,6 +174,7 @@ impl NetworkSim {
             cli_output: BTreeMap::new(),
             arp_requests_sent: 0,
             arp_replies_sent: 0,
+            l4: L4State::new(),
         })
     }
 
@@ -315,6 +320,22 @@ impl NetworkSim {
                     pending: false,
                 })
             }
+            CliCommand::Nslookup { domain, server } => {
+                self.exec_dns_cli(device_id, domain, server, false)
+            }
+            CliCommand::Dig { domain, server } => {
+                self.exec_dns_cli(device_id, domain, server, true)
+            }
+            CliCommand::Netstat => {
+                let lines = self.format_netstat(device_id);
+                for l in &lines {
+                    self.append_cli(device_id, l.clone());
+                }
+                Ok(CliExecResult {
+                    lines,
+                    pending: false,
+                })
+            }
         }
     }
 
@@ -364,6 +385,40 @@ impl NetworkSim {
         })
     }
 
+    /// Run scheduled events with timestamps `<= max_time`, bounded by `max_events`.
+    pub fn run_until(
+        &mut self,
+        max_time: SimTime,
+        max_events: u64,
+    ) -> Result<RunSummary, NetError> {
+        let mut executed = 0u64;
+        while executed < max_events {
+            let Some(next_time) = self.engine.next_event_time() else {
+                return Ok(RunSummary {
+                    events_executed: executed,
+                    reached_idle: true,
+                    final_time: self.engine.clock().now(),
+                });
+            };
+            if next_time > max_time {
+                break;
+            }
+            if !self.step()? {
+                return Ok(RunSummary {
+                    events_executed: executed,
+                    reached_idle: true,
+                    final_time: self.engine.clock().now(),
+                });
+            }
+            executed += 1;
+        }
+        Ok(RunSummary {
+            events_executed: executed,
+            reached_idle: self.engine.pending_events() == 0,
+            final_time: self.engine.clock().now(),
+        })
+    }
+
     /// Capture a complete JSON-safe snapshot of engine + L2 + L3 + CLI state.
     pub fn snapshot(&self) -> NetworkSnapshot {
         NetworkSnapshot {
@@ -380,6 +435,7 @@ impl NetworkSim {
             cli_output: self.cli_output.clone(),
             arp_requests_sent: self.arp_requests_sent,
             arp_replies_sent: self.arp_replies_sent,
+            l4: self.l4.clone(),
         }
     }
 
@@ -402,6 +458,7 @@ impl NetworkSim {
             cli_output: snapshot.cli_output,
             arp_requests_sent: snapshot.arp_requests_sent,
             arp_replies_sent: snapshot.arp_replies_sent,
+            l4: snapshot.l4,
         })
     }
 
@@ -969,7 +1026,8 @@ impl NetworkSim {
             })
             .unwrap_or_default();
 
-        if local_ips.contains(&ip_pkt.header.dst_ip) {
+        if local_ips.contains(&ip_pkt.header.dst_ip) || ip_pkt.header.dst_ip == Ipv4Addr::BROADCAST
+        {
             self.engine.record_packet_delivered(
                 packet.id,
                 link_id,
@@ -977,7 +1035,7 @@ impl NetworkSim {
                 created_at,
                 packet.size_bytes,
             )?;
-            self.deliver_local_ipv4(device_id, ip_pkt)?;
+            self.deliver_local_ipv4(link_id, device_id, ingress_iface, packet.id, ip_pkt)?;
             return Ok(());
         }
 
@@ -1040,11 +1098,33 @@ impl NetworkSim {
 
     fn deliver_local_ipv4(
         &mut self,
+        link_id: LinkId,
         device_id: DeviceId,
+        iface_id: InterfaceId,
+        packet_id: imperium_core::PacketId,
         ip_pkt: Ipv4Packet,
     ) -> Result<(), NetError> {
-        if ip_pkt.header.protocol != IpProtocol::Icmp {
-            return Ok(());
+        match ip_pkt.header.protocol {
+            IpProtocol::Udp => {
+                return self.deliver_udp(
+                    link_id,
+                    device_id,
+                    iface_id,
+                    packet_id,
+                    ip_pkt.header.src_ip,
+                    &ip_pkt.payload,
+                );
+            }
+            IpProtocol::Tcp => {
+                return self.deliver_tcp(
+                    device_id,
+                    ip_pkt.header.dst_ip,
+                    ip_pkt.header.src_ip,
+                    &ip_pkt.payload,
+                );
+            }
+            IpProtocol::Icmp => {}
+            IpProtocol::Unknown(_) => return Ok(()),
         }
         let Ok(icmp) = IcmpPacket::decode(&ip_pkt.payload) else {
             return Ok(());
@@ -1259,7 +1339,7 @@ impl NetworkSim {
         self.send_ipv4_from_device(router_id, None, pkt, self.engine.clock().now())
     }
 
-    fn send_ipv4_from_device(
+    pub(crate) fn send_ipv4_from_device(
         &mut self,
         device_id: DeviceId,
         existing: Option<(imperium_core::PacketId, SimTime)>,
@@ -1526,6 +1606,30 @@ impl NetworkSim {
             {
                 self.advance_traceroute(sid, seq, "*".to_string(), None, false, false)?;
             }
+            return Ok(());
+        }
+        if let Some(rest) = tag.strip_prefix("tcp-rto:") {
+            let parts: Vec<&str> = rest.split(':').collect();
+            if parts.len() == 2
+                && let (Ok(cid), Ok(generation)) =
+                    (parts[0].parse::<u64>(), parts[1].parse::<u64>())
+            {
+                self.on_tcp_rto_timer(cid, generation)?;
+            }
+            return Ok(());
+        }
+        if let Some(rest) = tag.strip_prefix("tcp-tw:") {
+            let parts: Vec<&str> = rest.split(':').collect();
+            if parts.len() == 2
+                && let (Ok(cid), Ok(generation)) =
+                    (parts[0].parse::<u64>(), parts[1].parse::<u64>())
+            {
+                self.on_tcp_time_wait_timer(cid, generation);
+            }
+            return Ok(());
+        }
+        if tag.starts_with("dhcp-") {
+            self.on_dhcp_timer(device_id, tag);
         }
         Ok(())
     }
@@ -1563,7 +1667,7 @@ impl NetworkSim {
         Ok(())
     }
 
-    fn send_raw_eth(
+    pub(crate) fn send_raw_eth(
         &mut self,
         src_device: DeviceId,
         src_iface: InterfaceId,
@@ -1637,7 +1741,16 @@ impl NetworkSim {
         }
     }
 
-    fn primary_ip(&self, device_id: DeviceId) -> Option<Ipv4Addr> {
+    pub(crate) fn primary_ip(&self, device_id: DeviceId) -> Option<Ipv4Addr> {
+        if let Some(cidr) = self
+            .l4
+            .assigned_leases
+            .get(&device_id)
+            .and_then(|m| m.values().next())
+            .map(|(c, _)| c)
+        {
+            return Some(cidr.addr());
+        }
         self.engine
             .topology()
             .device(device_id)?
@@ -1646,7 +1759,7 @@ impl NetworkSim {
             .find_map(|i| i.ipv4.map(Ipv4Cidr::addr))
     }
 
-    fn iface_mac_and_cidr(
+    pub(crate) fn iface_mac_and_cidr(
         &self,
         device_id: DeviceId,
         iface_id: InterfaceId,
@@ -1657,7 +1770,14 @@ impl NetworkSim {
             .device(device_id)?
             .interfaces
             .get(&iface_id)?;
-        Some((iface.mac, iface.ipv4?))
+        let cidr = self
+            .l4
+            .assigned_leases
+            .get(&device_id)
+            .and_then(|m| m.get(&iface_id))
+            .map(|(c, _)| *c)
+            .or(iface.ipv4)?;
+        Some((iface.mac, cidr))
     }
 
     fn ingress_interface(
@@ -1702,7 +1822,7 @@ impl NetworkSim {
             .collect()
     }
 
-    fn append_cli(&mut self, device_id: DeviceId, line: String) {
+    pub(crate) fn append_cli(&mut self, device_id: DeviceId, line: String) {
         let buf = self.cli_output.entry(device_id).or_default();
         if buf.len() >= MAX_CLI_LINES_PER_DEVICE {
             buf.pop_front();

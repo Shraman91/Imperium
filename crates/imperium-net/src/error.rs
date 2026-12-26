@@ -51,6 +51,34 @@ pub enum NetError {
     #[error("invalid ICMP packet: {0}")]
     InvalidIcmpPacket(String),
 
+    /// UDP datagram failed wire-format or header validation.
+    #[error("invalid UDP datagram: {0}")]
+    InvalidUdpPacket(String),
+
+    /// TCP segment failed wire-format or header validation.
+    #[error("invalid TCP segment: {0}")]
+    InvalidTcpPacket(String),
+
+    /// DNS message or domain name failed validation.
+    #[error("invalid DNS message: {0}")]
+    InvalidDnsPacket(String),
+
+    /// DHCP packet or pool config failed validation.
+    #[error("invalid DHCP packet: {0}")]
+    InvalidDhcpPacket(String),
+
+    /// Referenced TCP connection ID does not exist.
+    #[error("unknown TCP connection id {0}")]
+    UnknownTcpConnection(u64),
+
+    /// Operation is invalid in the connection's current TCP state.
+    #[error("invalid TCP state transition: {0}")]
+    InvalidTcpState(String),
+
+    /// DNS lookup requested on a client with no configured virtual DNS server.
+    #[error("device {0} has no virtual DNS server configured")]
+    NoDnsServer(DeviceId),
+
     /// Device has no IPv4 interface available to originate L3 traffic.
     #[error("device {0} has no configured IPv4 interface")]
     NoLocalIpv4Address(DeviceId),
